@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://d3rf0f4hnsoly"
-path="res://.godot/imported/poses.png-5e680f20fc7ec8569d2ca82ceadab75c.ctex"
+uid="uid://q40vvhh5u6fa"
+path="res://.godot/imported/floor_1.png-7520ccb0caee18b401c8248121a63cfb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/preview/poses.png"
-dest_files=["res://.godot/imported/poses.png-5e680f20fc7ec8569d2ca82ceadab75c.ctex"]
+source_file="res://assets/textures/floor_1.png"
+dest_files=["res://.godot/imported/floor_1.png-7520ccb0caee18b401c8248121a63cfb.ctex"]
 
 [params]
 

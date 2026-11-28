@@ -85,6 +85,19 @@ const SKILLS := {
 }
 # Modelos 3D (generados con tools/make_assets.py). Si falta alguno, se usan formas simples.
 const MODEL_DIR := "res://assets/models/"
+# Assets realistas de Poly Haven (CC0), bajados con tools/fetch_polyhaven.py
+const REAL_DIR := "res://assets/realistic/"
+const HDRI_PATH := "res://assets/realistic/hdri/industrial_sunset_02_puresky_1k.hdr"
+# Calidad gráfica (medido en una GPU integrada Intel Iris Xe a 720p; cada nivel suma un efecto)
+const QUALITY_NAMES: Array[String] = ["Baja", "Media", "Alta", "Ultra"]
+const QUALITY_DESC: Array[String] = [
+	"Sombras y suavizado FXAA. Para equipos modestos (~73 cuadros/s en una GPU integrada).",
+	"Añade resplandor (glow). Equilibrada (~53 cuadros/s en una GPU integrada).",
+	"Añade oclusión ambiental (sombras de contacto). Más bonita, ~38 cuadros/s en una GPU integrada.",
+	"Añade MSAA 2x (bordes más limpios). Pensada para una tarjeta gráfica dedicada.",
+]
+const SETTINGS_PATH := "user://settings.cfg"
+const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ... floor_3.png
 const LOOPING_ANIMS: Array[String] = ["idle", "run"]
 const CLASS_SCALE := {
 	"Pesado": Vector3(1.12, 1.0, 1.12),
@@ -142,6 +155,8 @@ var squad_choice: Array[int] = [0, 1, 2]
 var weapon_choice: Array[int] = [0, 0, 0]
 var density_choice := 2
 var difficulty_choice := 1
+var quality_choice := 1
+var world_env: WorldEnvironment
 var ai_level := 1
 ## Gancho para futuras plantillas de etapas. Si trae "enemies" (lista de {"cls", "weapon"})
 ## se usa esa escuadra en lugar de la aleatoria; "intro" es el texto de contexto inicial.
@@ -168,7 +183,9 @@ var menu_descs: Array[Label] = []
 
 func _ready() -> void:
 	randomize()
+	_load_settings()
 	_build_environment()
+	_apply_quality()
 	_build_board()
 	_build_hud()
 	_build_menu()
@@ -211,31 +228,395 @@ func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 
 
 func _build_environment() -> void:
+	var real := ResourceLoader.exists(HDRI_PATH)
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.07, 0.08, 0.1)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.6, 0.65, 0.75)
-	env.ambient_light_energy = 0.7
+	var sky := Sky.new()
+	if real:
+		# Cielo HDR de atardecer: da la luz ambiental, los reflejos y el fondo.
+		var pano := PanoramaSkyMaterial.new()
+		pano.panorama = load(HDRI_PATH)
+		sky.sky_material = pano
+		env.background_mode = Environment.BG_SKY
+	else:
+		var sky_mat := ProceduralSkyMaterial.new()
+		sky_mat.sky_top_color = Color(0.16, 0.24, 0.42)
+		sky_mat.sky_horizon_color = Color(0.50, 0.55, 0.66)
+		sky_mat.ground_horizon_color = Color(0.30, 0.32, 0.38)
+		sky_mat.ground_bottom_color = Color(0.05, 0.06, 0.08)
+		sky.sky_material = sky_mat
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color(0.05, 0.06, 0.08)
+	env.sky = sky
+	if real:
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.58, 0.42, 0.32)  # cálido: evita el tinte rosado del cielo
+		env.ambient_light_energy = 0.85
+	else:
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_energy = 0.85
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0 if real else 0.9
+	env.ssao_enabled = true
+	env.ssao_radius = 1.2 if real else 0.9
+	env.ssao_intensity = 2.0 if real else 2.2
+	env.glow_enabled = true
+	env.glow_intensity = 0.7
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.10 if real else 1.15
+	env.adjustment_contrast = 1.08
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.62, 0.40, 0.26) if real else Color(0.10, 0.12, 0.17)
+	env.fog_density = 0.010 if real else 0.012
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	world_env = we
+	# Sol bajo y cálido (sombras largas) + luz de relleno fría desde el lado opuesto
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, -35, 0)
+	sun.rotation_degrees = Vector3(-26, -52, 0) if real else Vector3(-52, -38, 0)
+	sun.light_color = Color(1.0, 0.68, 0.42) if real else Color(1.0, 0.93, 0.80)
+	sun.light_energy = 1.35 if real else 0.95
+	sun.light_angular_distance = 1.2
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.5
+	# Una sola cascada de sombras (la cámara ve una zona acotada): mucho más barato
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 34.0
 	add_child(sun)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-35, 140, 0)
+	fill.light_color = Color(0.55, 0.65, 0.90) if real else Color(0.45, 0.60, 1.0)
+	fill.light_energy = 0.18 if real else 0.40
+	add_child(fill)
+
+
+## Aplica el nivel de calidad: cada nivel suma un efecto (ver QUALITY_NAMES).
+func _apply_quality() -> void:
+	if world_env == null:
+		return
+	var env := world_env.environment
+	env.glow_enabled = quality_choice >= 1
+	env.ssao_enabled = quality_choice >= 2
+	var vp := get_viewport()
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	vp.msaa_3d = Viewport.MSAA_2X if quality_choice >= 3 else Viewport.MSAA_DISABLED
+
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		quality_choice = clampi(int(cfg.get_value("graficos", "calidad", 1)), 0, QUALITY_NAMES.size() - 1)
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("graficos", "calidad", quality_choice)
+	cfg.save(SETTINGS_PATH)
+
+
+## Materiales del suelo: [variante][0 = casilla clara, 1 = casilla oscura]. Vacío si no hay texturas.
+func _floor_materials() -> Array:
+	var mats: Array = []
+	for i in FLOOR_VARIANTS:
+		var path := "res://assets/textures/floor_%d.png" % i
+		if not ResourceLoader.exists(path):
+			return []
+		var tex := load(path) as Texture2D
+		var pair: Array = []
+		for shade in [1.0, 0.86]:  # alterna claro/oscuro para marcar el tablero
+			var m := StandardMaterial3D.new()
+			m.albedo_texture = tex
+			m.albedo_color = Color(shade, shade, shade)
+			m.roughness = 0.85
+			m.metallic = 0.15
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			pair.append(m)
+		mats.append(pair)
+	return mats
 
 
 func _build_board() -> void:
-	for x in W:
-		for y in H:
-			var shade := 0.30 if (x + y) % 2 == 0 else 0.34
-			var base := _tile_to_world(Vector2i(x, y))
-			add_child(_box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color(shade, shade + 0.03, shade)))
 	cover_root = Node3D.new()
 	add_child(cover_root)
 	markers = Node3D.new()
 	add_child(markers)
+	if _realistic_assets_available():
+		_build_realistic_ground()
+		_scatter_decor()
+	else:
+		_build_board_tiles()
+
+
+func _realistic_assets_available() -> bool:
+	return ResourceLoader.exists(REAL_DIR + "textures/aerial_sand_diff.jpg") \
+		and ResourceLoader.exists(REAL_DIR + "models/wooden_crate_01/wooden_crate_01_1k.gltf")
+
+
+## Material PBR (difuso + normal + AO/rugosidad/metal) con mapeo triplanar en el mundo:
+## sirve sobre cualquier malla sin UVs. tile_m = metros que cubre una repetición.
+func _pbr_material(tex_id: String, tile_m: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = load(REAL_DIR + "textures/%s_diff.jpg" % tex_id)
+	m.normal_enabled = true
+	m.normal_texture = load(REAL_DIR + "textures/%s_nor.jpg" % tex_id)
+	var arm := load(REAL_DIR + "textures/%s_arm.jpg" % tex_id) as Texture2D
+	m.ao_enabled = true
+	m.ao_texture = arm
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.roughness_texture = arm
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.metallic_texture = arm
+	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE / tile_m
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+
+func _build_realistic_ground() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7  # el terreno siempre es el mismo
+	var sand := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(90, 90)
+	sand.mesh = plane
+	sand.material_override = _pbr_material("aerial_sand", 3.0)
+	sand.position.y = -0.01
+	add_child(sand)
+	# Losas de concreto de una instalación abandonada, alineadas a la grilla
+	for i in 2:
+		var w := rng.randi_range(3, 6)
+		var h := rng.randi_range(2, 3)
+		var x0 := rng.randi_range(0, W - w)
+		var y0 := rng.randi_range(0, H - h)
+		var slab := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, 0.02, h)
+		slab.mesh = bm
+		var slab_mat := _pbr_material("concrete_floor_01", 2.0)
+		slab_mat.albedo_color = Color(0.62, 0.58, 0.55)
+		slab.material_override = slab_mat
+		slab.position = _tile_to_world(Vector2i(x0, y0)) + Vector3((w - 1) / 2.0, 0.01 + i * 0.0004, (h - 1) / 2.0)
+		add_child(slab)
+	# Líneas de la grilla, tenues, para que se lean las casillas sin romper el realismo
+	var grid := ImmediateMesh.new()
+	grid.surface_begin(Mesh.PRIMITIVE_LINES)
+	for x in W + 1:
+		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, -H / 2.0))
+		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, H / 2.0))
+	for y in H + 1:
+		grid.surface_add_vertex(Vector3(-W / 2.0, 0.025, y - H / 2.0))
+		grid.surface_add_vertex(Vector3(W / 2.0, 0.025, y - H / 2.0))
+	grid.surface_end()
+	var gm := MeshInstance3D.new()
+	gm.mesh = grid
+	var line_mat := _unshaded_mat()
+	line_mat.albedo_color = Color(1, 1, 1, 0.07)
+	gm.material_override = line_mat
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(gm)
+
+
+## Límites (AABB) de un modelo en su espacio local, sin necesidad de estar en el árbol.
+func _bounds(n: Node, xf: Transform3D = Transform3D.IDENTITY) -> AABB:
+	var res := AABB()
+	var first := true
+	for c in n.get_children():
+		var cxf := xf
+		if c is Node3D:
+			cxf = xf * (c as Node3D).transform
+		var sub := AABB()
+		var has := false
+		if c is MeshInstance3D:
+			sub = cxf * (c as MeshInstance3D).get_aabb()
+			has = true
+		var inner := _bounds(c, cxf)
+		if inner.size != Vector3.ZERO:
+			sub = inner if not has else sub.merge(inner)
+			has = true
+		if has:
+			res = sub if first else res.merge(sub)
+			first = false
+	return res
+
+
+## Carga un prop de Poly Haven, lo centra con la base en el suelo y lo escala para que su lado
+## horizontal más largo mida 'length' (o su altura 'height'). Guarda la altura final en meta "h".
+func _load_prop(id: String, height: float = -1.0, length: float = -1.0) -> Node3D:
+	var path := REAL_DIR + "models/%s/%s_1k.gltf" % [id, id]
+	if not ResourceLoader.exists(path):
+		return null
+	var scene := load(path) as PackedScene
+	if scene == null:
+		return null
+	var inst := scene.instantiate() as Node3D
+	var bb := _bounds(inst)
+	if bb.size == Vector3.ZERO:
+		return null
+	var s := 1.0
+	if height > 0.0:
+		s = height / bb.size.y
+	elif length > 0.0:
+		s = length / maxf(bb.size.x, bb.size.z)
+	inst.scale = Vector3.ONE * s
+	inst.position = Vector3(-(bb.position.x + bb.size.x / 2.0) * s, -bb.position.y * s,
+		-(bb.position.z + bb.size.z / 2.0) * s)
+	var holder := Node3D.new()
+	holder.add_child(inst)
+	holder.set_meta("h", bb.size.y * s)
+	return holder
+
+
+## Cobertura con props reales. level 2 = alta (≈1.4 m, bloquea la vista); 1 = baja (≈0.7 m).
+func _cover_prop(level: int, base: Vector3) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = base
+	var y := 0.0
+	if level == 2:
+		match randi_range(0, 2):
+			0:  # muro de concreto: dos barreras apiladas
+				for i in 2:
+					var b := _load_prop("concrete_road_barrier_02", -1.0, 0.94)
+					if b == null:
+						break
+					b.position.y = y
+					b.rotation_degrees.y = 180.0 * i + randf_range(-3.0, 3.0)
+					y += float(b.get_meta("h"))
+					holder.add_child(b)
+			1:  # pila de cajas de madera, de cuatro niveles
+				for i in 4:
+					var c := _load_prop("wooden_crate_01", -1.0, 0.86)
+					if c == null:
+						break
+					c.position.y = y
+					c.rotation_degrees.y = 90.0 * (i % 2) + randf_range(-6.0, 6.0)
+					y += float(c.get_meta("h"))
+					holder.add_child(c)
+			_:  # barrera de concreto con cajas encima
+				var b2 := _load_prop("concrete_road_barrier_02", -1.0, 0.94)
+				if b2 != null:
+					holder.add_child(b2)
+					y = float(b2.get_meta("h"))
+					for i in 2:
+						var c2 := _load_prop("wooden_crate_01", -1.0, 0.80)
+						if c2 == null:
+							break
+						c2.position.y = y
+						c2.rotation_degrees.y = 90.0 * i + randf_range(-8.0, 8.0)
+						y += float(c2.get_meta("h"))
+						holder.add_child(c2)
+	else:
+		match randi_range(0, 3):
+			0:  # barrera de concreto baja
+				var b3 := _load_prop("concrete_road_barrier_02", -1.0, 0.94)
+				if b3 != null:
+					b3.rotation_degrees.y = randf_range(-5.0, 5.0)
+					holder.add_child(b3)
+			1:  # dos barriles
+				for off in [Vector3(-0.22, 0, -0.10), Vector3(0.22, 0, 0.12)]:
+					var br := _load_prop("barrel_03", 0.72)
+					if br == null:
+						break
+					br.position = off
+					br.rotation_degrees.y = randf_range(0.0, 360.0)
+					holder.add_child(br)
+			2:  # dos cajas apiladas
+				for i in 2:
+					var c3 := _load_prop("wooden_crate_01", -1.0, 0.86)
+					if c3 == null:
+						break
+					c3.position.y = y
+					c3.rotation_degrees.y = 25.0 * i + randf_range(-6.0, 6.0)
+					y += float(c3.get_meta("h"))
+					holder.add_child(c3)
+			_:  # tres bombonas de gas
+				for off2 in [Vector3(-0.22, 0, 0.0), Vector3(0.18, 0, -0.18), Vector3(0.12, 0, 0.24)]:
+					var pt := _load_prop("propane_tank", 0.66)
+					if pt == null:
+						break
+					pt.position = off2
+					pt.rotation_degrees.y = randf_range(0.0, 360.0)
+					holder.add_child(pt)
+	if holder.get_child_count() == 0:  # si falta algún modelo, una caja simple
+		var hh := 1.4 if level == 2 else 0.7
+		holder.add_child(_box(Vector3(0.9, hh, 0.9), Vector3(0, hh / 2.0, 0), Color(0.5, 0.45, 0.4)))
+	return holder
+
+
+## Acantilados, rocas e instalaciones abandonadas alrededor del tablero (fuera de la zona de juego).
+func _scatter_decor() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var decor := Node3D.new()
+	add_child(decor)
+	var cliffs := [[Vector3(-4.5, -0.1, -9.0), 11.0, 0.0], [Vector3(6.0, -0.1, -9.5), 13.0, 180.0],
+		[Vector3(-13.0, -0.1, -1.0), 10.0, 90.0]]
+	for spec in cliffs:
+		var c := _load_prop("namaqualand_cliff_01", -1.0, spec[1])
+		if c != null:
+			c.position = spec[0]
+			c.rotation_degrees.y = spec[2]
+			decor.add_child(c)
+	# Rocas repartidas en el borde (nunca dentro del tablero ni de su margen)
+	var rocks := ["namaqualand_boulder_02", "boulder_01", "namaqualand_boulders_01", "namaqualand_boulders_01"]
+	var tries := 0
+	var placed := 0
+	while placed < 8 and tries < 200:
+		tries += 1
+		var pos := Vector3(rng.randf_range(-12.0, 12.0), 0.0, rng.randf_range(-8.5, 8.0))
+		if absf(pos.x) < 8.2 and pos.z > -5.8 and pos.z < 5.6:
+			continue
+		var kind: String = rocks[rng.randi_range(0, rocks.size() - 1)]
+		var len := rng.randf_range(1.2, 2.4) if kind != "namaqualand_boulders_01" else rng.randf_range(1.0, 1.6)
+		var r := _load_prop(kind, -1.0, len)
+		if r == null:
+			continue
+		r.position = pos
+		r.rotation_degrees.y = rng.randf_range(0.0, 360.0)
+		decor.add_child(r)
+		placed += 1
+	# Restos industriales del puesto abandonado
+	var junk := [["old_military_compressor", Vector3(-9.8, 0, 4.2), 1.5, 40.0], ["barrel_03", Vector3(9.6, 0, -4.6), 0.9, 0.0],
+		["barrel_03", Vector3(10.2, 0, -3.9), 0.9, 30.0], ["barrel_03", Vector3(9.3, 0, -3.7), 0.9, 80.0],
+		["metal_jerrycan", Vector3(9.9, 0, -5.4), 0.45, 20.0], ["old_military_crate", Vector3(-9.0, 0, -3.4), -1.0, 15.0]]
+	for j in junk:
+		var prop: Node3D
+		if j[2] > 0.0:
+			prop = _load_prop(j[0], j[2])
+		else:
+			prop = _load_prop(j[0], -1.0, 1.4)
+		if prop != null:
+			prop.position = j[1]
+			prop.rotation_degrees.y = j[3]
+			decor.add_child(prop)
+
+
+## Tablero de casillas con texturas generadas por código (respaldo si no hay assets realistas).
+func _build_board_tiles() -> void:
+	var mats := _floor_materials()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20260101  # el suelo siempre se ve igual
+	for x in W:
+		for y in H:
+			var base := _tile_to_world(Vector2i(x, y))
+			var dark := (x + y) % 2 == 1
+			if mats.is_empty():
+				var shade := 0.34 if dark else 0.30
+				add_child(_box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color(shade, shade + 0.03, shade)))
+				continue
+			# Variante de textura al azar (la placa lisa es la más común) y giro de 90°.
+			var r := rng.randf()
+			var variant := 0 if r < 0.55 else (1 if r < 0.65 else (2 if r < 0.85 else 3))
+			var tile := _box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color.WHITE)
+			tile.material_override = mats[variant][1 if dark else 0]
+			tile.rotation_degrees.y = rng.randi_range(0, 3) * 90.0
+			add_child(tile)
+	# Piso oscuro bajo el tablero: evita el vacío negro alrededor y deja ver las juntas.
+	add_child(_box(Vector3(40, 0.1, 40), Vector3(0, -0.26, 0), Color(0.045, 0.05, 0.06)))
 
 
 ## Mapa clásico fijo (densidad 0).
@@ -312,6 +693,9 @@ func _rebuild_cover_meshes() -> void:
 		c.queue_free()
 	for p: Vector2i in cover:
 		var base := _tile_to_world(p)
+		if _realistic_assets_available():
+			cover_root.add_child(_cover_prop(cover[p], base))
+			continue
 		var model := _load_model("cover_full.glb" if cover[p] == 2 else "cover_half.glb")
 		if model != null:
 			model.position = base
@@ -412,7 +796,15 @@ func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
 		model.scale = CLASS_SCALE[u.cls]
 	n.add_child(model)
 	u.model = model
-	u.muzzle_node = model.find_child("Muzzle", true, false) as Node3D
+	# El arma es un modelo aparte, montado en la mano (sigue el retroceso del hueso).
+	var mount := model.find_child("WeaponMount", true, false) as Node3D
+	if mount != null:
+		var wpn := _load_model("weapon_%s.glb" % u.weapon.to_lower())
+		if wpn != null:
+			mount.add_child(wpn)
+			u.muzzle_node = wpn.find_child("Muzzle", true, false) as Node3D
+		else:
+			mount.add_child(_box(Vector3(0.07, 0.5, 0.1), Vector3(0, 0.25, 0), Color(0.12, 0.12, 0.14)))
 	var ap := _find_node_of_type(model, "AnimationPlayer") as AnimationPlayer
 	if ap == null:
 		return
@@ -602,6 +994,31 @@ func _build_menu() -> void:
 	dfb.item_selected.connect(func(idx: int) -> void:
 		difficulty_choice = idx
 		diff_desc.text = DIFFICULTY[idx]["desc"])
+	var q_row := HBoxContainer.new()
+	q_row.add_theme_constant_override("separation", 14)
+	vb.add_child(q_row)
+	var q_lbl := Label.new()
+	q_lbl.text = "Calidad gráfica:"
+	q_lbl.add_theme_font_size_override("font_size", 18)
+	q_row.add_child(q_lbl)
+	var qb := OptionButton.new()
+	qb.custom_minimum_size = Vector2(190, 44)
+	qb.add_theme_font_size_override("font_size", 18)
+	for qn in QUALITY_NAMES:
+		qb.add_item(qn)
+	qb.selected = quality_choice
+	q_row.add_child(qb)
+	var q_desc := Label.new()
+	q_desc.custom_minimum_size = Vector2(700, 0)
+	q_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	q_desc.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
+	q_desc.text = QUALITY_DESC[quality_choice]
+	q_row.add_child(q_desc)
+	qb.item_selected.connect(func(idx: int) -> void:
+		quality_choice = idx
+		q_desc.text = QUALITY_DESC[idx]
+		_apply_quality()
+		_save_settings())
 	var start := _make_button("COMENZAR MISIÓN", 260)
 	start.add_theme_font_size_override("font_size", 22)
 	start.custom_minimum_size = Vector2(260, 56)

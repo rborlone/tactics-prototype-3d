@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bgq41copxebc5"
-path="res://.godot/imported/escena.png-0fbc2afeb03e3eb64f8477eed43e05e3.ctex"
+uid="uid://b28enlrdw24x"
+path="res://.godot/imported/floor_3.png-0bcc4d550f3ddbf8a69f652f2df02715.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/preview/escena.png"
-dest_files=["res://.godot/imported/escena.png-0fbc2afeb03e3eb64f8477eed43e05e3.ctex"]
+source_file="res://assets/textures/floor_3.png"
+dest_files=["res://.godot/imported/floor_3.png-0bcc4d550f3ddbf8a69f652f2df02715.ctex"]
 
 [params]
 

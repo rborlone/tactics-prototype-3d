@@ -32,13 +32,13 @@ CLASS_COLORS = {
     "apoyo": (0.85, 0.45, 0.95),
 }
 FPS = 30
-ENEMY_BASE = (0.90, 0.20, 0.20)
+ENEMY_BASE = (0.72, 0.07, 0.07)
 ENEMY_VISOR = (1.0, 0.15, 0.10)
 
 
 def enemy_armor(cls):
     c = CLASS_COLORS[cls]
-    return tuple(ENEMY_BASE[i] * 0.82 + c[i] * 0.18 for i in range(3))
+    return tuple(ENEMY_BASE[i] * 0.92 + c[i] * 0.08 for i in range(3))
 
 
 # ---------------------------------------------------------------- utilidades
@@ -75,8 +75,9 @@ def new_part(name, bm, mat, group=None):
     return obj
 
 
-def box(name, center, size, mat, group=None, taper=None):
-    """Caja centrada en 'center'. 'taper' = (sx, sy) escala la cara superior."""
+def box(name, center, size, mat, group=None, taper=None, bevel=0.0, yaw=0.0):
+    """Caja centrada en 'center'. taper = (sx, sy) escala la cara superior; bevel = ancho del
+    bisel de las aristas (da aspecto de placa de armadura); yaw = giro en grados sobre Z."""
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.scale(bm, vec=Vector(size), verts=bm.verts)
@@ -85,6 +86,12 @@ def box(name, center, size, mat, group=None, taper=None):
             if v.co.z > 0:
                 v.co.x *= taper[0]
                 v.co.y *= taper[1]
+    if bevel > 0:
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, offset_type="OFFSET",
+                        segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+    if yaw:
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(yaw), 3, "Z"),
+                         verts=bm.verts)
     bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
     return new_part(name, bm, mat, group)
 
@@ -137,14 +144,14 @@ BONES = {
     "spine": ("hips", (0, 0, 0.74), (0, 0, 1.02)),
     "head": ("spine", (0, 0, 1.10), (0, 0, 1.36)),
     "gun": ("spine", (0, 0.20, 0.90), (0, 0.60, 0.90)),
-    "arm_up.L": ("spine", (0.19, 0.0, 1.02), (0.19, 0.04, 0.80)),
-    "arm_lo.L": ("arm_up.L", (0.19, 0.04, 0.80), (0.12, 0.28, 0.88)),
-    "arm_up.R": ("spine", (-0.19, 0.0, 1.02), (-0.19, 0.04, 0.80)),
-    "arm_lo.R": ("arm_up.R", (-0.19, 0.04, 0.80), (-0.10, 0.34, 0.88)),
-    "leg_up.L": ("hips", (0.09, 0, 0.62), (0.09, 0, 0.34)),
-    "leg_lo.L": ("leg_up.L", (0.09, 0, 0.34), (0.09, 0, 0.07)),
-    "leg_up.R": ("hips", (-0.09, 0, 0.62), (-0.09, 0, 0.34)),
-    "leg_lo.R": ("leg_up.R", (-0.09, 0, 0.34), (-0.09, 0, 0.07)),
+    "arm_up.L": ("spine", (0.30, 0.0, 1.04), (0.30, 0.04, 0.80)),
+    "arm_lo.L": ("arm_up.L", (0.30, 0.04, 0.80), (0.09, 0.30, 0.87)),
+    "arm_up.R": ("spine", (-0.30, 0.0, 1.04), (-0.30, 0.04, 0.80)),
+    "arm_lo.R": ("arm_up.R", (-0.30, 0.04, 0.80), (-0.09, 0.40, 0.87)),
+    "leg_up.L": ("hips", (0.11, 0, 0.62), (0.11, 0, 0.34)),
+    "leg_lo.L": ("leg_up.L", (0.11, 0, 0.34), (0.11, 0, 0.07)),
+    "leg_up.R": ("hips", (-0.11, 0, 0.62), (-0.11, 0, 0.34)),
+    "leg_lo.R": ("leg_up.R", (-0.11, 0, 0.34), (-0.11, 0, 0.07)),
 }
 
 
@@ -165,70 +172,110 @@ def build_armature():
 
 
 def build_soldier_mesh(armor_rgb, cls="soldado", enemy=False, visor_rgb=(0.2, 0.9, 1.0)):
-    armor = make_material("Armor", armor_rgb, rough=0.55, metal=0.2)
-    dark = make_material("Dark", (0.10, 0.10, 0.12), rough=0.8)
-    cloth = make_material("Cloth", tuple(c * 0.45 for c in armor_rgb), rough=0.9)
-    visor = make_material("Visor", (0.05, 0.05, 0.08), rough=0.2, emit=visor_rgb)
-    wood = make_material("Wood", (0.35, 0.22, 0.12), rough=0.9)
-    metal = make_material("Metal", (0.30, 0.30, 0.34), rough=0.4, metal=0.8)
-
-    parts = []
-    # Pelvis y torso
-    parts.append(box("pelvis", (0, 0, 0.67), (0.30, 0.19, 0.13), dark, "hips"))
-    parts.append(box("torso", (0, 0, 0.88), (0.34, 0.20, 0.30), cloth, "spine", taper=(1.12, 1.0)))
-    parts.append(box("chest", (0, 0.03, 0.95), (0.36, 0.20, 0.18), armor, "spine"))
-    parts.append(box("belt", (0, 0, 0.74), (0.31, 0.20, 0.05), dark, "spine"))
-    parts.append(box("pack", (0, -0.16, 0.93), (0.24, 0.12, 0.26), dark, "spine"))
-    for s, x in (("L", 0.22), ("R", -0.22)):
-        parts.append(box("pad" + s, (x, 0, 1.03), (0.14, 0.18, 0.08), armor, "spine"))
-    # Cabeza (casco + visor)
-    parts.append(sphere("helmet", (0, 0, 1.23), 0.125, armor, "head", squash=(1.0, 1.05, 0.95)))
-    parts.append(box("visor", (0, 0.095, 1.22), (0.17, 0.06, 0.05), visor, "head"))
-    parts.append(box("neck", (0, 0, 1.11), (0.09, 0.09, 0.06), dark, "head"))
-    # Brazos
-    for s, x, lo in (("L", 0.19, 0.155), ("R", -0.19, 0.17)):
-        parts.append(box("arm_up" + s, (x, 0.02, 0.91), (0.09, 0.09, 0.24), armor, "arm_up." + s))
-        parts.append(box("arm_lo" + s, (x * 0.7, lo, 0.84), (0.08, 0.20, 0.08), cloth, "arm_lo." + s))
-        parts.append(box("glove" + s, (x * 0.55, lo + 0.12, 0.865), (0.075, 0.08, 0.075), dark, "arm_lo." + s))
-    # Piernas
-    for s, x in (("L", 0.09), ("R", -0.09)):
-        parts.append(box("thigh" + s, (x, 0, 0.48), (0.12, 0.14, 0.28), cloth, "leg_up." + s))
-        parts.append(box("knee" + s, (x, 0.05, 0.34), (0.11, 0.06, 0.08), armor, "leg_up." + s))
-        parts.append(box("shin" + s, (x, 0, 0.20), (0.10, 0.12, 0.26), armor, "leg_lo." + s, taper=(1.15, 1.1)))
-        parts.append(box("boot" + s, (x, 0.03, 0.04), (0.12, 0.22, 0.08), dark, "leg_lo." + s))
-    # Escopeta (hueso "gun", retrocede al disparar)
-    parts.append(box("stock", (0, 0.23, 0.89), (0.06, 0.20, 0.10), wood, "gun"))
-    parts.append(box("receiver", (0, 0.38, 0.90), (0.07, 0.16, 0.10), metal, "gun"))
-    parts.append(box("pump", (0, 0.52, 0.875), (0.085, 0.12, 0.06), wood, "gun"))
-    parts.append(cylinder_y("barrel", (0, 0.66, 0.91), 0.028, 0.34, metal, "gun"))
-    parts.append(cylinder_y("muzzle", (0, 0.84, 0.91), 0.034, 0.04, dark, "gun"))
+    """Marine espacial: volumen y rodilleras (Gears), hombreras con ribete, tabardo y rejilla en la
+    boca (Warhammer 40K), visor ancho luminoso, mochila con propulsores y núcleo en el pecho
+    (StarCraft). El enemigo es la versión corrompida: negro y rojo, con cuernos y púas."""
+    armor = make_material("Armor", armor_rgb, rough=0.5, metal=0.35)
+    trim_rgb = (0.10, 0.10, 0.12) if enemy else (0.92, 0.78, 0.30)  # dorado aliado, negro enemigo
+    trim = make_material("Trim", trim_rgb, rough=0.35, metal=0.85)
+    under = make_material("Under", tuple(c * 0.32 for c in armor_rgb), rough=0.9)
+    cloth = make_material("Cloth", tuple(c * 0.55 for c in armor_rgb), rough=0.95)
+    dark = make_material("Dark", (0.09, 0.09, 0.11), rough=0.7, metal=0.3)
+    glow = make_material("Glow", (0.05, 0.05, 0.08), rough=0.2, emit=visor_rgb)
     white = make_material("White", (0.92, 0.92, 0.95), rough=0.6)
     red = make_material("Red", (0.85, 0.12, 0.12), rough=0.6)
     olive = make_material("Olive", (0.30, 0.38, 0.22), rough=0.85)
+    B = 0.012
+    parts = []
+
+    def P(*args, **kw):
+        parts.append(box(*args, **kw))
+
+    # --- Cadera: pelvis, bragueta, tabardo colgante y bolsas
+    P("pelvis", (0, 0, 0.67), (0.38, 0.24, 0.14), dark, "hips", bevel=B)
+    P("codpiece", (0, 0.13, 0.62), (0.14, 0.05, 0.13), armor, "hips", bevel=B)
+    P("tabard", (0, 0.145, 0.50), (0.20, 0.03, 0.30), cloth, "hips")
+    P("tabard_trim", (0, 0.155, 0.355), (0.20, 0.035, 0.03), trim, "hips")
+    for x in (0.21, -0.21):
+        P("pouch", (x, 0.02, 0.66), (0.08, 0.10, 0.10), under, "hips", bevel=0.008)
+    # --- Torso: abdomen segmentado, pecho de barril, placa frontal y núcleo luminoso
+    P("abdomen", (0, 0, 0.80), (0.34, 0.22, 0.14), under, "spine")
+    P("chest", (0, 0, 0.97), (0.46, 0.28, 0.26), armor, "spine", taper=(1.10, 1.0), bevel=B)
+    P("chestplate", (0, 0.155, 0.99), (0.36, 0.06, 0.20), armor, "spine", bevel=B)
+    P("sternum", (0, 0.175, 0.90), (0.18, 0.04, 0.06), trim, "spine", bevel=0.006)
+    P("core", (0, 0.19, 1.03), (0.07, 0.015, 0.07), glow, "spine")
+    P("gorget", (0, 0, 1.12), (0.24, 0.22, 0.07), dark, "spine", bevel=0.01)
+    # --- Mochila con propulsores y depósitos
+    P("pack", (0, -0.23, 0.95), (0.30, 0.16, 0.34), dark, "spine", bevel=B)
+    for x in (0.09, -0.09):
+        parts.append(cylinder_z("exhaust", (x, -0.25, 1.17), 0.035, 0.14, dark, "spine", segments=8))
+        P("vent", (x, -0.25, 1.245), (0.05, 0.05, 0.02), glow, "spine")
+    for x in (0.18, -0.18):
+        parts.append(cylinder_z("tank", (x, -0.22, 0.88), 0.045, 0.24, dark, "spine", segments=8))
+    # --- Hombreras enormes de dos placas con ribete
+    for s in (1, -1):
+        x = 0.30 * s
+        P("pauld_low", (x, 0, 1.05), (0.20, 0.27, 0.07), armor, "spine", bevel=B)
+        P("pauld_up", (x, 0, 1.115), (0.18, 0.23, 0.06), armor, "spine", taper=(0.8, 0.85), bevel=B)
+        P("pauld_trim", (x, 0, 1.083), (0.205, 0.275, 0.014), trim, "spine")
+        P("badge", (x + 0.105 * s, 0, 1.07), (0.012, 0.12, 0.09), trim, "spine")
+    # --- Casco: cúpula, visor ancho, ceja, rejilla en la boca y auriculares
+    parts.append(sphere("helmet", (0, 0, 1.26), 0.145, armor, "head", squash=(1.0, 1.05, 0.95)))
+    P("visor", (0, 0.125, 1.265), (0.22, 0.07, 0.055), glow, "head", bevel=0.006)
+    P("brow", (0, 0.115, 1.315), (0.25, 0.09, 0.035), armor, "head", bevel=0.008)
+    P("jaw", (0, 0.105, 1.18), (0.14, 0.10, 0.07), dark, "head", bevel=0.01)
+    for x in (-0.03, 0.0, 0.03):
+        P("grille", (x, 0.158, 1.18), (0.012, 0.012, 0.05), trim, "head")
+    for x in (0.15, -0.15):
+        P("ear", (x, 0, 1.24), (0.045, 0.09, 0.11), dark, "head", bevel=0.008)
+    # --- Brazos: bíceps, codos, antebrazos inclinados hacia el arma y guantes
+    for s, x, tail, yaw, ln in (("L", 0.30, (0.09, 0.30, 0.87), 39.0, 0.34), ("R", -0.30, (-0.09, 0.40, 0.87), -30.0, 0.42)):
+        mid = ((x + tail[0]) / 2.0, (0.04 + tail[1]) / 2.0, 0.835)
+        P("bicep" + s, (x, 0.02, 0.93), (0.13, 0.13, 0.18), armor, "arm_up." + s, bevel=0.01)
+        P("sleeve" + s, (x, 0.03, 0.84), (0.10, 0.10, 0.08), under, "arm_up." + s)
+        P("elbow" + s, (x, 0.04, 0.79), (0.11, 0.11, 0.08), trim, "arm_lo." + s, bevel=0.008)
+        P("fore" + s, mid, (0.10, ln, 0.10), armor, "arm_lo." + s, bevel=0.008, yaw=yaw)
+        P("glove" + s, tail, (0.10, 0.10, 0.10), dark, "arm_lo." + s, bevel=0.01)
+    # --- Piernas: muslos, protector frontal, rodilleras grandes (Gears), grebas y botas
+    for s, x in (("L", 0.11), ("R", -0.11)):
+        P("thigh" + s, (x, 0, 0.48), (0.17, 0.19, 0.28), under, "leg_up." + s, bevel=0.01)
+        P("thighguard" + s, (x, 0.04, 0.53), (0.15, 0.10, 0.20), armor, "leg_up." + s, bevel=B)
+        P("knee" + s, (x, 0.11, 0.35), (0.15, 0.09, 0.12), armor, "leg_up." + s, bevel=B)
+        P("shin" + s, (x, 0.0, 0.20), (0.14, 0.17, 0.26), armor, "leg_lo." + s, taper=(1.1, 1.1), bevel=B)
+        P("boot" + s, (x, 0.04, 0.045), (0.17, 0.28, 0.09), dark, "leg_lo." + s, bevel=0.01)
+        P("toe" + s, (x, 0.18, 0.045), (0.15, 0.05, 0.075), armor, "leg_lo." + s, bevel=0.008)
+    # --- Detalles por clase
     if cls == "soldado":
-        parts.append(sphere("grenade_a", (0.17, 0.05, 0.71), 0.04, olive, "spine"))
-        parts.append(sphere("grenade_b", (0.17, -0.03, 0.71), 0.04, olive, "spine"))
+        P("crest", (0, 0, 1.405), (0.035, 0.21, 0.04), trim, "head")
+        for y in (0.07, 0.15):
+            parts.append(sphere("grenade", (0.21, y, 0.60), 0.04, olive, "hips"))
     elif cls == "pesado":
-        for s, x in (("L", 0.25), ("R", -0.25)):
-            parts.append(box("bigpad" + s, (x, 0, 1.06), (0.20, 0.26, 0.12), armor, "spine"))
-        parts.append(box("plate", (0, 0.08, 0.90), (0.42, 0.08, 0.30), armor, "spine"))
-        parts.append(box("helmplate", (0, 0.07, 1.32), (0.18, 0.14, 0.05), armor, "head"))
+        P("heavyplate", (0, 0.18, 0.88), (0.40, 0.05, 0.14), trim, "spine", bevel=0.008)
+        for s in (1, -1):
+            P("pauld_big", (0.31 * s, 0, 1.165), (0.21, 0.26, 0.05), armor, "spine", bevel=B)
+        P("helmplate", (0, 0.06, 1.385), (0.20, 0.18, 0.04), armor, "head", bevel=0.01)
+        for s in (1, -1):
+            P("kneeguard", (0.11 * s, 0.14, 0.35), (0.16, 0.04, 0.14), trim, "leg_up." + ("L" if s > 0 else "R"), bevel=0.006)
     elif cls == "francotirador":
-        parts.append(box("scope", (0, 0.40, 0.985), (0.045, 0.16, 0.045), dark, "gun"))
-        parts.append(box("scopelens", (0, 0.485, 0.985), (0.05, 0.02, 0.05), visor, "gun"))
-        parts.append(box("hood", (0, -0.07, 1.25), (0.23, 0.12, 0.13), cloth, "head"))
+        parts.append(cylinder_y("scope_eye", (0.085, 0.165, 1.27), 0.028, 0.06, glow, "head"))
+        P("hood", (0, -0.09, 1.28), (0.28, 0.14, 0.17), cloth, "head")
+        P("cloak", (0, -0.33, 0.80), (0.34, 0.03, 0.42), cloth, "spine")
     elif cls == "explorador":
-        parts.append(cylinder_z("antenna", (-0.08, -0.20, 1.18), 0.012, 0.42, dark, "spine"))
-        parts.append(sphere("antenna_tip", (-0.08, -0.20, 1.40), 0.03, visor, "spine"))
-        parts.append(box("goggles", (0, 0.10, 1.24), (0.21, 0.04, 0.07), visor, "head"))
+        parts.append(cylinder_z("antenna", (-0.10, -0.27, 1.32), 0.012, 0.42, dark, "spine"))
+        parts.append(sphere("antenna_tip", (-0.10, -0.27, 1.54), 0.03, glow, "spine"))
+        P("goggles", (0, 0.135, 1.30), (0.26, 0.05, 0.05), trim, "head")
     elif cls == "apoyo":
-        parts.append(box("cross_bg", (0, -0.228, 0.93), (0.19, 0.012, 0.19), white, "spine"))
-        parts.append(box("cross_h", (0, -0.235, 0.93), (0.13, 0.012, 0.04), red, "spine"))
-        parts.append(box("cross_v", (0, -0.235, 0.93), (0.04, 0.012, 0.13), red, "spine"))
+        P("cross_bg", (0, -0.312, 0.95), (0.20, 0.012, 0.20), white, "spine")
+        P("cross_h", (0, -0.319, 0.95), (0.14, 0.012, 0.045), red, "spine")
+        P("cross_v", (0, -0.319, 0.95), (0.045, 0.012, 0.14), red, "spine")
+        P("helm_stripe", (0, 0, 1.405), (0.05, 0.22, 0.02), white, "head")
+        P("chest_cross_h", (0.16, 0.19, 0.90), (0.08, 0.012, 0.025), red, "spine")
+        P("chest_cross_v", (0.16, 0.19, 0.90), (0.025, 0.012, 0.08), red, "spine")
     if enemy:
-        parts.append(box("crest", (0, 0.0, 1.37), (0.04, 0.22, 0.10), dark, "head"))
-        for s, x in (("L", 0.27), ("R", -0.27)):
-            parts.append(box("spike" + s, (x, 0, 1.12), (0.04, 0.04, 0.13), dark, "spine", taper=(0.3, 0.3)))
+        for s in (1, -1):
+            P("horn", (0.11 * s, 0.02, 1.43), (0.05, 0.05, 0.17), dark, "head", taper=(0.25, 0.25))
+            P("spike", (0.34 * s, 0, 1.20), (0.06, 0.06, 0.20), dark, "spine", taper=(0.2, 0.2))
+        P("crest", (0, 0, 1.40), (0.04, 0.24, 0.08), dark, "head")
     return join(parts, "Soldier")
 
 
@@ -339,22 +386,109 @@ def build_animations(rig):
     rig.animation_data.action = bpy.data.actions["idle"]
 
 
-def build_soldier(armor_rgb, with_anims=True, cls="soldado", enemy=False, visor_rgb=(0.2, 0.9, 1.0)):
+def build_soldier(armor_rgb, with_anims=True, cls="soldado", enemy=False, visor_rgb=(0.2, 0.9, 1.0), weapon=None):
     mesh = build_soldier_mesh(armor_rgb, cls, enemy, visor_rgb)
     rig = build_armature()
     mesh.parent = rig
     mod = mesh.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
-    # Marcador de la boca del arma, para láser y proyectiles
-    muzzle = bpy.data.objects.new("Muzzle", None)
-    muzzle.empty_display_size = 0.05
-    muzzle.location = (0, 0.88, 0.91)
-    bpy.context.scene.collection.objects.link(muzzle)
-    muzzle.parent = rig
+    # Punto de montaje del arma, hijo del hueso "gun": sigue su retroceso. Su transformación
+    # inversa se calcula para que en reposo quede exactamente en MOUNT_POS.
+    mount = bpy.data.objects.new("WeaponMount", None)
+    mount.empty_display_size = 0.05
+    bpy.context.scene.collection.objects.link(mount)
+    mount.parent = rig
+    mount.parent_type = "BONE"
+    mount.parent_bone = "gun"
+    mount.matrix_parent_inverse = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    mount.matrix_parent_inverse = mount.matrix_world.inverted() @ Matrix.Translation(MOUNT_POS)
+    bpy.context.view_layer.update()
+    if weapon:  # solo para las vistas previas; el .glb del soldado va sin arma
+        wobj, wmuz = build_weapon(weapon, MOUNT_POS)
+        for o in (wobj, wmuz):
+            o.parent = mount
+            o.matrix_parent_inverse = mount.matrix_world.inverted()
     if with_anims:
         bpy.context.view_layer.objects.active = rig
         build_animations(rig)
     return rig
+
+
+# ---------------------------------------------------------------- armas
+
+MOUNT_POS = (0.0, 0.20, 0.90)  # punto de agarre en la pose de reposo (hueso "gun")
+WEAPON_ORDER = ["Lancer", "Escopeta", "Longshot", "Hammerburst"]
+
+
+def build_weapon(name, origin=(0.0, 0.0, 0.0)):
+    """Arma estática con su origen en el punto de agarre; apunta hacia +Y.
+
+    Incluye un Empty "Muzzle" en la boca del cañón (para láser y proyectiles).
+    """
+    ox, oy, oz = origin
+
+    def wbox(name, pos, size, mat):
+        return box(name, pos, (size[0] * 1.35, size[1], size[2] * 1.35), mat, bevel=0.006)
+
+    def wcyl(name, pos, r, length, mat):
+        return cylinder_y(name, pos, r * 1.35, length, mat)
+
+    def at(c):
+        return (ox + c[0], oy + c[1], oz + c[2])
+
+    metal = make_material("Metal", (0.30, 0.30, 0.34), rough=0.4, metal=0.8)
+    dark = make_material("Dark", (0.10, 0.10, 0.12), rough=0.7)
+    wood = make_material("Wood", (0.35, 0.22, 0.12), rough=0.9)
+    accent = make_material("Accent", (0.85, 0.65, 0.10), rough=0.5, metal=0.4)
+    lens = make_material("Lens", (0.05, 0.05, 0.08), rough=0.2, emit=(0.2, 0.9, 1.0))
+    if name == "Lancer":  # fusil de asalto con bayoneta
+        parts = [
+            wbox("stock", at((0, 0.02, -0.01)), (0.06, 0.18, 0.10), dark),
+            wbox("body", at((0, 0.20, 0.0)), (0.07, 0.30, 0.11), metal),
+            wbox("mag", at((0, 0.17, -0.10)), (0.05, 0.06, 0.12), dark),
+            wbox("guard", at((0, 0.42, 0.0)), (0.06, 0.16, 0.08), dark),
+            wcyl("barrel", at((0, 0.58, 0.01)), 0.02, 0.22, metal),
+            wbox("bayonet", at((0, 0.72, -0.03)), (0.03, 0.14, 0.05), accent),
+        ]
+        muzzle = (0, 0.69, 0.01)
+    elif name == "Escopeta":  # escopeta de dos cañones
+        parts = [
+            wbox("stock", at((0, 0.02, -0.01)), (0.06, 0.14, 0.10), wood),
+            wbox("receiver", at((0, 0.14, 0.0)), (0.08, 0.16, 0.11), metal),
+            wcyl("barrel_l", at((0.024, 0.34, 0.015)), 0.024, 0.36, dark),
+            wcyl("barrel_r", at((-0.024, 0.34, 0.015)), 0.024, 0.36, dark),
+            wbox("pump", at((0, 0.30, -0.035)), (0.09, 0.10, 0.05), wood),
+        ]
+        muzzle = (0, 0.52, 0.015)
+    elif name == "Longshot":  # rifle de francotirador con mira
+        parts = [
+            wbox("stock", at((0, 0.0, -0.01)), (0.06, 0.24, 0.11), wood),
+            wbox("body", at((0, 0.22, 0.0)), (0.06, 0.22, 0.09), metal),
+            wcyl("barrel", at((0, 0.68, 0.01)), 0.02, 0.72, metal),
+            wbox("scope", at((0, 0.26, 0.085)), (0.05, 0.22, 0.05), dark),
+            wbox("lens", at((0, 0.375, 0.085)), (0.052, 0.02, 0.052), lens),
+            wbox("bipod", at((0, 0.60, -0.04)), (0.05, 0.03, 0.06), dark),
+        ]
+        muzzle = (0, 1.04, 0.01)
+    elif name == "Hammerburst":  # fusil de precisión con riel y freno
+        parts = [
+            wbox("stock", at((0, 0.02, -0.01)), (0.06, 0.18, 0.10), dark),
+            wbox("body", at((0, 0.21, 0.0)), (0.07, 0.26, 0.10), metal),
+            wbox("rail", at((0, 0.22, 0.075)), (0.03, 0.24, 0.04), dark),
+            wbox("mag", at((0, 0.24, -0.10)), (0.05, 0.07, 0.13), dark),
+            wcyl("barrel", at((0, 0.52, 0.01)), 0.022, 0.36, metal),
+            wbox("brake", at((0, 0.73, 0.01)), (0.045, 0.06, 0.045), dark),
+        ]
+        muzzle = (0, 0.76, 0.01)
+    else:
+        raise ValueError("arma desconocida: " + name)
+    obj = join(parts, "Weapon")
+    marker = bpy.data.objects.new("Muzzle", None)
+    marker.empty_display_size = 0.04
+    marker.location = at(muzzle)
+    bpy.context.scene.collection.objects.link(marker)
+    return obj, marker
 
 
 # ---------------------------------------------------------------- coberturas
@@ -446,7 +580,14 @@ def main():
         export_glb(os.path.join(OUT_DIR, "enemy_%s.glb" % cls))
         print("OK enemy_%s.glb" % cls)
 
-    # 2) Coberturas
+    # 2) Armas (modelos aparte, se montan en la mano del soldado)
+    for w in WEAPON_ORDER:
+        reset_scene()
+        build_weapon(w)
+        export_glb(os.path.join(OUT_DIR, "weapon_%s.glb" % w.lower()))
+        print("OK weapon_%s.glb" % w.lower())
+
+    # 3) Coberturas
     reset_scene()
     build_cover_full()
     export_glb(os.path.join(OUT_DIR, "cover_full.glb"))
@@ -455,13 +596,13 @@ def main():
     export_glb(os.path.join(OUT_DIR, "cover_half.glb"))
     print("OK coberturas")
 
-    # 3) Imágenes de revisión
+    # 4) Imágenes de revisión
     if PREVIEW_DIR:
         os.makedirs(PREVIEW_DIR, exist_ok=True)
         poses = [("idle", 15), ("run", 4), ("run", 10), ("shoot", 3), ("die", 18), ("die", 30)]
         for action, frame in poses:
             reset_scene()
-            rig = build_soldier(CLASS_COLORS["soldado"])
+            rig = build_soldier(CLASS_COLORS["soldado"], weapon="Escopeta")
             rig.animation_data.action = bpy.data.actions[action]
             bpy.context.scene.frame_set(frame)
             setup_preview(500, 600)
@@ -470,9 +611,10 @@ def main():
         reset_scene()
         foes = []
         for i, (cls, rgb) in enumerate(CLASS_COLORS.items()):
-            ally = build_soldier(rgb, with_anims=False, cls=cls)
+            wp = WEAPON_ORDER[i % len(WEAPON_ORDER)]
+            ally = build_soldier(rgb, with_anims=False, cls=cls, weapon=wp)
             ally.location = (i * 0.9 - 1.8, 0.0, 0.0)
-            foe = build_soldier(enemy_armor(cls), with_anims=False, cls=cls, enemy=True, visor_rgb=ENEMY_VISOR)
+            foe = build_soldier(enemy_armor(cls), with_anims=False, cls=cls, enemy=True, visor_rgb=ENEMY_VISOR, weapon=wp)
             foe.location = (i * 0.9 - 1.8, 1.6, 0.0)
             foe.rotation_euler = (0, 0, math.pi)
             foes.append(foe)
@@ -484,8 +626,21 @@ def main():
             for child in foe.children:
                 child.hide_render = True
         render_to(os.path.join(PREVIEW_DIR, "clases_frente.png"), (0.0, 5.2, 1.8), (0, 0.0, 0.65), lens=40)
+        # Las cuatro armas, vistas de costado
         reset_scene()
-        build_soldier(CLASS_COLORS["soldado"], with_anims=False)
+        for i, w in enumerate(WEAPON_ORDER):
+            s = build_soldier(list(CLASS_COLORS.values())[i], with_anims=False, cls=list(CLASS_COLORS)[i], weapon=w)
+            s.location = (i * 1.25 - 1.9, 0.0, 0.0)
+        setup_preview(1400, 640)
+        render_to(os.path.join(PREVIEW_DIR, "armas.png"), (-0.0, 4.6, 1.6), (0, 0.5, 0.9), lens=40)
+        # Cada arma de costado (cámara a +X, mirando hacia -X)
+        for w in WEAPON_ORDER:
+            reset_scene()
+            build_soldier(CLASS_COLORS["soldado"], with_anims=False, weapon=w)
+            setup_preview(520, 520)
+            render_to(os.path.join(PREVIEW_DIR, "arma_%s.png" % w.lower()), (4.2, 0.45, 1.05), (0, 0.45, 0.9), lens=62)
+        reset_scene()
+        build_soldier(CLASS_COLORS["soldado"], with_anims=False, weapon="Escopeta")
         build_cover_full((-1.4, 0.0, 0.0))
         build_cover_half((1.4, 0.0, 0.0))
         setup_preview(1100, 600)
