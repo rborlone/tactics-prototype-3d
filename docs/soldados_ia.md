@@ -1,0 +1,85 @@
+# Soldados realistas: flujo de imagen a 3D con IA
+
+Objetivo: reemplazar los soldados de bloques por modelos realistas, con esqueleto y animaciones,
+que se vean a la altura del escenario (ver `assets/preview/juego_laser.png`).
+
+## Quién hace qué
+
+| Paso | Quién | Herramienta |
+|---|---|---|
+| 1. Arte de referencia (imagen del soldado en pose A) | Claude vía MCP, o tú en la web | Higgsfield |
+| 2. Convertir la imagen en un modelo 3D | Tú | Tripo, Meshy o Hunyuan3D (webs de imagen a 3D) |
+| 3. Poner esqueleto y animaciones | Tú | Mixamo (gratis, pide cuenta de Adobe) |
+| 4. Reducir polígonos, escalar, orientar y exportar | Claude | Blender (ya instalado) |
+| 5. Conectar al juego (arma en la mano, animaciones, variantes) | Claude | Godot |
+
+**Empezar con UN soldado de prueba.** Hay 5 clases x 2 bandos = 10 variantes; solo vale la pena
+hacerlas todas si el primero convence.
+
+## Paso 1: prompts para la imagen de referencia
+
+Los prompts describen el diseño sin nombrar juegos ni franquicias, para que el resultado sea
+original y se pueda publicar sin problemas de derechos.
+
+Requisitos de la imagen para que la conversión a 3D funcione bien:
+- Cuerpo completo, **pose A** (brazos algo separados del cuerpo, piernas separadas).
+- **Fondo liso y claro**, sin sombras fuertes en el suelo, iluminación pareja.
+- **Sin arma en las manos** (el arma se monta aparte en el juego).
+- Vista frontal; si la herramienta lo permite, generar también vista lateral y trasera.
+
+### Soldado base (aliado)
+```
+Full body character concept, front view, A-pose, plain light gray background, even studio
+lighting. Heavily armored futuristic space marine, realistic game-ready design. Bulky power
+armor in matte steel blue with worn paint and scratches, oversized layered shoulder pauldrons
+with gold trim, broad barrel chest plate with a small glowing cyan core, dark fabric tabard
+hanging from the belt, large knee guards, armored forearms and thick gauntlets, heavy boots,
+rounded helmet with a wide glowing cyan visor and a vented mouth grille, backpack with twin
+exhaust pipes. Hands empty, no weapon. Photorealistic materials, high detail, 3D render.
+```
+
+### Variante enemiga
+```
+(same prompt, but) corrupted version: black and dark crimson armor, spiked shoulder pauldrons,
+two short horns on the helmet and a crest, glowing red visor and chest core, battle damage,
+rust and scorch marks. Hands empty, no weapon.
+```
+
+### Detalles por clase (añadir al prompt base)
+- **Soldado:** two grenades on the belt, gold crest on the helmet.
+- **Pesado:** much bulkier, extra shoulder plates, thick chest plate, wide helmet plate.
+- **Francotirador:** hooded cloak, single glowing monocle eye, slimmer build.
+- **Explorador:** light armor, tall antenna on the backpack, goggles, leaner build.
+- **Apoyo:** white helmet stripe, red medical cross on the backpack and chest.
+
+## Paso 2: imagen a 3D
+- Subir la imagen a Tripo, Meshy o Hunyuan3D y exportar **GLB o FBX con textura**.
+- Pedir modelo **con textura PBR** si la herramienta lo ofrece.
+- Es normal que salga con 50.000 a 300.000 triángulos: lo reduzco yo en el paso 4.
+- Revisar que las **manos queden abiertas y separadas** del cuerpo (si se pegan al torso, el
+  rig de Mixamo falla).
+
+## Paso 3: Mixamo (esqueleto + animaciones)
+1. Subir el modelo a mixamo.com, colocar los marcadores (mentón, muñecas, codos, rodillas, ingle)
+   y dejar que haga el auto-rig.
+2. Descargar **una vez "con piel"** en pose T/A (formato FBX para Unity o glTF si existe).
+3. Descargar estas animaciones **sin piel** (solo el movimiento), "In place" activado:
+   - reposo con rifle (`Rifle Idle`)
+   - carrera con rifle (`Rifle Run`)
+   - disparo (`Firing Rifle`)
+   - muerte (`Death From The Front`, o similar)
+4. Dejar todo en `assets/external/` (carpeta nueva; no se versiona).
+
+## Pasos 4 y 5 (los hago yo)
+- Reducir el modelo a unos 8.000-15.000 triángulos, bajar la textura a 1k y exportar GLB.
+- Normalizar altura (~1.4 m), base en el suelo y frente hacia -Z.
+- Mapear las animaciones de Mixamo a `idle`, `run`, `shoot` y `die`.
+- Montar el arma en el hueso de la mano derecha y fijar el punto de disparo (`Muzzle`).
+- Enemigos y clases: tinte de materiales y accesorios; si hay un modelo por clase, mejor.
+
+## Riesgos conocidos
+- La calidad de imagen a 3D es **variable**: puede salir con manos fundidas, simetría rota o
+  texturas borrosas. Hay que probar con 2 o 3 imágenes antes de elegir.
+- Cada clase distinta es una generación distinta, y el estilo entre ellas puede no coincidir.
+- Mixamo puede rechazar mallas con extremidades pegadas al cuerpo.
+- Revisar los **términos de uso comercial** de cada herramienta si el juego se va a publicar.

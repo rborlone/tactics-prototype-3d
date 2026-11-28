@@ -770,7 +770,11 @@ func _random_enemy_roster(count: int) -> Array[Dictionary]:
 
 func _spawn_node(u: Unit) -> void:
 	var n := Node3D.new()
-	var model := _load_model(("soldier_" if u.team == 0 else "enemy_") + u.cls.to_lower() + ".glb")
+	# Primero los soldados realistas (IA); si faltan, los de bloques; si faltan, formas simples.
+	var side := "soldier_" if u.team == 0 else "enemy_"
+	var model := _load_model("ai_" + side + u.cls.to_lower() + ".glb")
+	if model == null:
+		model = _load_model(side + u.cls.to_lower() + ".glb")
 	if model != null:
 		_attach_model(u, n, model)
 	else:
