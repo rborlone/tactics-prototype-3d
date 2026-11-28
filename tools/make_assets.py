@@ -418,7 +418,7 @@ def build_soldier(armor_rgb, with_anims=True, cls="soldado", enemy=False, visor_
 # ---------------------------------------------------------------- armas
 
 MOUNT_POS = (0.0, 0.20, 0.90)  # punto de agarre en la pose de reposo (hueso "gun")
-WEAPON_ORDER = ["Lancer", "Escopeta", "Longshot", "Hammerburst"]
+WEAPON_ORDER = ["Lancer", "Escopeta", "Longshot", "Hammerburst", "Pistola"]
 
 
 def build_weapon(name, origin=(0.0, 0.0, 0.0)):
@@ -481,6 +481,15 @@ def build_weapon(name, origin=(0.0, 0.0, 0.0)):
             wbox("brake", at((0, 0.73, 0.01)), (0.045, 0.06, 0.045), dark),
         ]
         muzzle = (0, 0.76, 0.01)
+    elif name == "Pistola":  # pistola pesada de una mano
+        parts = [
+            wbox("grip", at((0, -0.02, -0.09)), (0.05, 0.07, 0.17), dark),
+            wbox("frame", at((0, 0.08, -0.01)), (0.05, 0.18, 0.05), metal),
+            wbox("slide", at((0, 0.12, 0.035)), (0.05, 0.27, 0.06), metal),
+            wcyl("barrel", at((0, 0.30, 0.04)), 0.014, 0.10, dark),
+            wbox("guard", at((0, 0.07, -0.05)), (0.03, 0.08, 0.02), dark),
+        ]
+        muzzle = (0, 0.35, 0.04)
     else:
         raise ValueError("arma desconocida: " + name)
     obj = join(parts, "Weapon")

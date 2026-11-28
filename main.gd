@@ -27,7 +27,7 @@ const CLS := {
 }
 
 # Armas: modifican las estadísticas base de la clase
-const WEAPON_ORDER: Array[String] = ["Lancer", "Escopeta", "Longshot", "Hammerburst"]
+const WEAPON_ORDER: Array[String] = ["Lancer", "Escopeta", "Longshot", "Hammerburst", "Pistola"]
 const WEAPONS := {
 	"Lancer": {"aim": 0, "dmg": 0, "rng": 0, "move": 0, "gun": 0.5,
 		"desc": "Fusil de asalto equilibrado, sin modificadores."},
@@ -37,6 +37,8 @@ const WEAPONS := {
 		"desc": "Rifle de francotirador: +4 alcance, +1 daño, +10 puntería, pero -1 movimiento."},
 	"Hammerburst": {"aim": 10, "dmg": -1, "rng": 2, "move": 0, "gun": 0.6,
 		"desc": "Fusil de precisión: +10 puntería y +2 alcance, pero -1 daño."},
+	"Pistola": {"aim": 15, "dmg": 1, "rng": -3, "move": 1, "gun": 0.3,
+		"desc": "Pistola pesada: +15 puntería, +1 daño y +1 movimiento, pero alcance -3."},
 }
 
 # Densidad de obstáculos: [llenos, medios] (el índice 0 usa el mapa clásico fijo)
@@ -174,9 +176,14 @@ var markers: Node3D
 var hud_layer: CanvasLayer
 var hud_msg: Label
 var hud_info: Label
-var btn_skill: Button
-var btn_watch: Button
 var btn_end: Button
+var wheel_layer: CanvasLayer
+var wheel: Control
+var wheel_open := false
+var wheel_drag := false       # abierta con el clic derecho aún presionado (modo arrastrar y soltar)
+var wheel_center := Vector2.ZERO
+var wheel_hover := -1
+var action_mode := ""         # "", "move" o "shoot": filtra lo que se resalta y acepta
 var menu_layer: CanvasLayer
 var menu_descs: Array[Label] = []
 
@@ -191,6 +198,7 @@ func _ready() -> void:
 	_build_menu()
 	_build_camera()
 	_build_laser()
+	_build_wheel()
 	_show_menu()
 
 
@@ -803,7 +811,9 @@ func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
 	# El arma es un modelo aparte, montado en la mano (sigue el retroceso del hueso).
 	var mount := model.find_child("WeaponMount", true, false) as Node3D
 	if mount != null:
-		var wpn := _load_model("weapon_%s.glb" % u.weapon.to_lower())
+		var wpn := _load_model("ai_weapon_%s.glb" % u.weapon.to_lower())  # realista (IA), si existe
+		if wpn == null:
+			wpn = _load_model("weapon_%s.glb" % u.weapon.to_lower())
 		if wpn != null:
 			mount.add_child(wpn)
 			u.muzzle_node = wpn.find_child("Muzzle", true, false) as Node3D
@@ -874,33 +884,35 @@ func _build_hud() -> void:
 	hud_msg = Label.new()
 	hud_msg.position = Vector2(14, 8)
 	hud_msg.add_theme_font_size_override("font_size", 22)
+	hud_msg.add_theme_constant_override("outline_size", 6)
+	hud_msg.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	hud_layer.add_child(hud_msg)
 	hud_info = Label.new()
 	hud_info.position = Vector2(14, 44)
 	hud_info.add_theme_font_size_override("font_size", 16)
 	hud_info.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
+	hud_info.add_theme_constant_override("outline_size", 5)
+	hud_info.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	hud_layer.add_child(hud_info)
+	var bottom := VBoxContainer.new()  # botones + ayuda, pegados al borde inferior izquierdo
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_theme_constant_override("separation", 6)
+	hud_layer.add_child(bottom)
 	var bar := HBoxContainer.new()
-	bar.position = Vector2(14, 636)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_theme_constant_override("separation", 10)
-	hud_layer.add_child(bar)
-	btn_skill = _make_button("[1] Habilidad", 260)
-	btn_skill.pressed.connect(_activate_skill)
-	bar.add_child(btn_skill)
-	btn_watch = _make_button("[2] Vigilancia", 170)
-	btn_watch.tooltip_text = "Cuesta 1 AP. Dispara (-10 de puntería) al primer enemigo que se mueva a la vista durante su turno."
-	btn_watch.pressed.connect(_do_overwatch)
-	bar.add_child(btn_watch)
+	bottom.add_child(bar)
 	btn_end = _make_button("Fin de turno [Espacio]", 220)
 	btn_end.pressed.connect(_on_end_pressed)
 	bar.add_child(btn_end)
 	var help := Label.new()
-	help.position = Vector2(14, 690)
-	help.text = "Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: cancelar | Q/E: rotar | Rueda: zoom | Flechas: cámara | R: menú"
+	help.text = "Clic der. / Tab: rueda de acciones | Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: cancelar | Q/E: rotar | Rueda: zoom | F11: pantalla completa | R: menú"
 	help.add_theme_font_size_override("font_size", 13)
-	help.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	hud_layer.add_child(help)
+	help.add_theme_color_override("font_color", Color(0.88, 0.88, 0.88))
+	help.add_theme_constant_override("outline_size", 5)
+	help.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	bottom.add_child(help)
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 
 
 func _build_menu() -> void:
@@ -1087,6 +1099,8 @@ func _show_menu() -> void:
 	units.clear()
 	selected = null
 	skill_mode = false
+	action_mode = ""
+	_close_wheel()
 	in_menu = true
 	menu_layer.visible = true
 	hud_layer.visible = false
@@ -1121,6 +1135,7 @@ func _start_mission() -> void:
 		_spawn_node(u)
 	selected = null
 	skill_mode = false
+	action_mode = ""
 	player_turn = true
 	busy = false
 	game_over = false
@@ -1444,8 +1459,10 @@ func _check_end() -> void:
 # ---------- Habilidades (control del jugador) ----------
 
 func _activate_skill() -> void:
+	_close_wheel()
 	if not _can_act() or selected == null:
 		return
+	action_mode = ""
 	if skill_mode:
 		skill_mode = false
 		message = "%s seleccionado (AP %d)." % [selected.uname, selected.ap]
@@ -1463,8 +1480,10 @@ func _activate_skill() -> void:
 
 
 func _do_overwatch() -> void:
+	_close_wheel()
 	if not _can_act() or selected == null:
 		return
+	action_mode = ""
 	if selected.ap < 1 or selected.watch:
 		message = "No se puede activar Vigilancia."
 		refresh()
@@ -1525,10 +1544,12 @@ func _use_skill_on(tile: Vector2i) -> void:
 # ---------- Turnos ----------
 
 func end_player_turn() -> void:
+	_close_wheel()
 	player_turn = false
 	busy = true
 	selected = null
 	skill_mode = false
+	action_mode = ""
 	message = "Turno enemigo..."
 	refresh()
 	for e in units.filter(func(u: Unit) -> bool: return u.team == 1):
@@ -1795,7 +1816,29 @@ func _mouse_tile() -> Vector2i:
 	return Vector2i(floori(hit.x + W / 2.0), floori(hit.z + H / 2.0))
 
 
+func _toggle_fullscreen() -> void:
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func _cancel_action() -> bool:
+	"""Cancela la rueda, la habilidad o el modo activo. Devuelve true si había algo que cancelar."""
+	if wheel_open:
+		_close_wheel()
+		return true
+	if (skill_mode or action_mode != "") and not busy:
+		skill_mode = false
+		action_mode = ""
+		message = "Acción cancelada."
+		refresh()
+		return true
+	return false
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F11:
+		_toggle_fullscreen()  # funciona también en el menú
+		return
 	if in_menu:
 		return
 	if event is InputEventKey and event.pressed:
@@ -1810,11 +1853,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_activate_skill()
 			KEY_2:
 				_do_overwatch()
+			KEY_TAB:
+				if wheel_open:
+					_close_wheel()
+				else:
+					_open_wheel()
 			KEY_ESCAPE:
-				if skill_mode and not busy:
-					skill_mode = false
-					message = "Habilidad cancelada."
-					refresh()
+				_cancel_action()
 	elif event is InputEventMouseMotion:
 		var t := _mouse_tile()
 		if t != hover:
@@ -1829,10 +1874,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				cam_dist = minf(30.0, cam_dist + 1.0)
 				_update_camera()
 			MOUSE_BUTTON_RIGHT:
-				if skill_mode and not busy:
-					skill_mode = false
-					message = "Habilidad cancelada."
-					refresh()
+				if busy or not _can_act():
+					return
+				if _cancel_action():
+					return
+				# Clic derecho sobre un soldado propio: lo selecciona y abre su rueda
+				var t := _mouse_tile()
+				var u := unit_at(t)
+				if u != null and u.team == 0:
+					selected = u
+					message = "%s seleccionado (AP %d)." % [u.uname, u.ap]
+				_open_wheel(selected != null and t == selected.pos)
 			MOUSE_BUTTON_LEFT:
 				_click(_mouse_tile())
 
@@ -1846,22 +1898,283 @@ func _click(tile: Vector2i) -> void:
 	var clicked := unit_at(tile)
 	if clicked != null and clicked.team == 0:
 		selected = clicked
+		action_mode = ""
 		message = "%s seleccionado (AP %d)." % [clicked.uname, clicked.ap]
 		refresh()
 		return
 	if selected == null or selected.ap <= 0:
 		return
+	if action_mode == "move" and clicked != null:
+		message = "Modo Mover: elige una casilla libre (ESC cancela)."
+		refresh()
+		return
+	if action_mode == "shoot" and (clicked == null or clicked.team != 1):
+		message = "Modo Disparar: elige un enemigo a tiro (ESC cancela)."
+		refresh()
+		return
 	busy = true
 	if clicked != null and clicked.team == 1:
 		if can_shoot(selected, clicked):
 			await do_shoot(selected, clicked)
+			action_mode = ""
 		else:
 			message = "Objetivo fuera de alcance o sin línea de visión."
 	elif clicked == null and reachable(selected).has(tile):
 		message = "%s se mueve." % selected.uname
 		await do_move(selected, tile)
+		action_mode = ""
 	busy = false
 	refresh()
+
+
+# ---------- Rueda de acciones ----------
+# Se abre con clic derecho o Tab sobre el soldado seleccionado. Cada porción es un modo de acción:
+# Disparar (arriba), Habilidad de clase (derecha), Vigilancia (abajo) y Mover (izquierda).
+# Se elige con clic, o presionando el clic derecho sobre el soldado, arrastrando y soltando.
+
+const WHEEL_R_IN := 64.0
+const WHEEL_R_OUT := 152.0
+
+
+func _build_wheel() -> void:
+	wheel_layer = CanvasLayer.new()
+	wheel_layer.layer = 6
+	add_child(wheel_layer)
+	wheel = Control.new()
+	wheel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wheel.mouse_filter = Control.MOUSE_FILTER_STOP
+	wheel.visible = false
+	wheel.draw.connect(_draw_wheel)
+	wheel.gui_input.connect(_wheel_input)
+	wheel_layer.add_child(wheel)
+
+
+func _wheel_slices() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var u := selected
+	if u == null:
+		return out
+	var sk: Dictionary = SKILLS[u.skill]
+	var has_target := false
+	for x in units:
+		if x.team == 1 and can_shoot(u, x):
+			has_target = true
+			break
+	var cls_color: Color = CLS[u.cls]["color"]
+	out.append({"id": "shoot", "name": "Disparar", "sub": "1 AP", "color": Color(1.0, 0.35, 0.30), "icon": "shoot",
+		"enabled": u.ap >= 1 and has_target, "why": "sin AP" if u.ap < 1 else "ningún enemigo a tiro",
+		"desc": "Dispara a un enemigo a tiro. Al apuntar ves su cobertura y el % de acierto. Una baja devuelve 1 AP."})
+	var skill_sub := "%d AP" % int(sk["ap"])
+	if u.cd > 0:
+		skill_sub += "  ·  CD %d" % u.cd
+	out.append({"id": "skill", "name": sk["name"], "sub": skill_sub, "color": cls_color, "icon": u.skill,
+		"enabled": u.cd == 0 and u.ap >= int(sk["ap"]),
+		"why": ("en enfriamiento (%d turnos)" % u.cd) if u.cd > 0 else ("necesita %d AP" % int(sk["ap"])),
+		"desc": sk["desc"]})
+	out.append({"id": "watch", "name": "Vigilancia", "sub": "1 AP", "color": Color(0.30, 0.85, 1.0), "icon": "watch",
+		"enabled": u.ap >= 1 and not u.watch, "why": "ya está en vigilancia" if u.watch else "sin AP",
+		"desc": "Dispara (-10 de puntería) al primer enemigo que se mueva a la vista durante su turno."})
+	out.append({"id": "move", "name": "Mover", "sub": "1 AP", "color": Color(0.35, 0.60, 1.0), "icon": "move",
+		"enabled": u.ap >= 1, "why": "sin AP",
+		"desc": "Mueve al soldado hasta %d casillas. Cuesta 1 AP." % u.move_range})
+	return out
+
+
+func _open_wheel(drag: bool = false) -> void:
+	if wheel_open or not _can_act() or selected == null:
+		return
+	skill_mode = false
+	var sp := cam.unproject_position(selected.node.global_position + Vector3(0, 1.0, 0))
+	var vp := get_viewport().get_visible_rect().size
+	var m := WHEEL_R_OUT + 24.0
+	wheel_center = Vector2(clampf(sp.x, m, maxf(m, vp.x - m)), clampf(sp.y, m, maxf(m, vp.y - m)))
+	wheel_open = true
+	wheel_drag = drag
+	wheel_hover = -1
+	for x in units:
+		x.label.visible = false
+	wheel.pivot_offset = wheel_center
+	wheel.scale = Vector2(0.85, 0.85)
+	wheel.modulate.a = 0.0
+	wheel.visible = true
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(wheel, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(wheel, "modulate:a", 1.0, 0.10)
+	refresh()
+	wheel.queue_redraw()
+
+
+func _close_wheel() -> void:
+	if not wheel_open:
+		return
+	wheel_open = false
+	wheel_drag = false
+	wheel.visible = false
+	for x in units:
+		x.label.visible = true
+	refresh()
+
+
+func _wheel_slice_at(p: Vector2) -> int:
+	var d := p - wheel_center
+	var dist := d.length()
+	if dist < WHEEL_R_IN * 0.55 or dist > WHEEL_R_OUT + 70.0:
+		return -1
+	return posmod(roundi((atan2(d.y, d.x) + PI / 2.0) / (PI / 2.0)), 4)
+
+
+func _wheel_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseMotion:
+		var h := _wheel_slice_at(ev.position)
+		if h != wheel_hover:
+			wheel_hover = h
+			wheel.queue_redraw()
+	elif ev is InputEventMouseButton:
+		if ev.pressed:
+			if ev.button_index == MOUSE_BUTTON_LEFT:
+				if wheel_hover != -1:
+					_wheel_pick(wheel_hover)
+				else:
+					_close_wheel()
+			elif ev.button_index == MOUSE_BUTTON_RIGHT:
+				_close_wheel()
+		elif ev.button_index == MOUSE_BUTTON_RIGHT and wheel_drag:
+			wheel_drag = false
+			# Soltó el clic derecho tras arrastrar hasta una porción: la elige
+			if wheel_hover != -1 and (ev.position - wheel_center).length() > WHEEL_R_IN:
+				_wheel_pick(wheel_hover)
+
+
+func _wheel_pick(idx: int) -> void:
+	var slices := _wheel_slices()
+	if idx < 0 or idx >= slices.size():
+		return
+	var s: Dictionary = slices[idx]
+	if not s["enabled"]:
+		message = "%s no disponible: %s." % [s["name"], s["why"]]
+		hud_msg.text = message
+		return
+	_close_wheel()
+	match s["id"]:
+		"move":
+			action_mode = "move"
+			skill_mode = false
+			message = "Mover: elige una casilla azul (ESC cancela)."
+			refresh()
+		"shoot":
+			action_mode = "shoot"
+			skill_mode = false
+			message = "Disparar: elige un enemigo marcado (ESC cancela)."
+			refresh()
+		"skill":
+			_activate_skill()
+		"watch":
+			_do_overwatch()
+
+
+func _wheel_text(font: Font, text: String, at: Vector2, size: int, color: Color) -> void:
+	var pos := Vector2(at.x - 70.0, at.y)
+	wheel.draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, 140, size, 4, Color(0, 0, 0, 0.85))
+	wheel.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, 140, size, color)
+
+
+func _draw_wheel() -> void:
+	var sl := _wheel_slices()
+	if sl.is_empty():
+		return
+	var c := wheel_center
+	var font := wheel.get_theme_default_font()
+	wheel.draw_rect(Rect2(Vector2.ZERO, wheel.size), Color(0, 0, 0, 0.28))
+	for i in sl.size():
+		var s: Dictionary = sl[i]
+		var enabled: bool = s["enabled"]
+		var col: Color = s["color"]
+		var hot := i == wheel_hover
+		var mid := -PI / 2.0 + i * (PI / 2.0)
+		var half := PI / 4.0 - 0.045
+		var fill := Color(0.16, 0.17, 0.20, 0.94)
+		if enabled and hot:
+			fill = Color(col.r * 0.55 + 0.10, col.g * 0.55 + 0.10, col.b * 0.55 + 0.10, 0.97)
+		elif enabled:
+			fill = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.95)
+		var r_out := WHEEL_R_OUT + (10.0 if hot and enabled else 0.0)
+		var pts := PackedVector2Array()
+		for k in range(17):
+			var a := mid - half + 2.0 * half * k / 16.0
+			pts.append(c + Vector2(cos(a), sin(a)) * r_out)
+		for k in range(16, -1, -1):
+			var a2 := mid - half + 2.0 * half * k / 16.0
+			pts.append(c + Vector2(cos(a2), sin(a2)) * WHEEL_R_IN)
+		wheel.draw_colored_polygon(pts, fill)
+		var edge := col if enabled else Color(0.40, 0.40, 0.45)
+		edge.a = 0.95 if hot else 0.60
+		var loop := pts.duplicate()
+		loop.append(pts[0])
+		wheel.draw_polyline(loop, edge, 2.5 if hot else 1.5, true)
+		var dir := Vector2(cos(mid), sin(mid))
+		var tint := Color.WHITE if enabled else Color(0.50, 0.50, 0.55)
+		# Ícono arriba, nombre y costo debajo, todo centrado en la porción
+		var mid_pt := c + dir * (WHEEL_R_IN + (r_out - WHEEL_R_IN) * 0.52)
+		var nm: String = s["name"]
+		_draw_icon(s["icon"], mid_pt + Vector2(0, -20), 17.0, tint)
+		_wheel_text(font, nm, mid_pt + Vector2(0, 11), 15 if nm.length() > 10 else 16, tint)
+		_wheel_text(font, s["sub"], mid_pt + Vector2(0, 28), 12, tint.darkened(0.12))
+	# Centro: nombre, puntos de acción y vida del soldado
+	var u := selected
+	wheel.draw_circle(c, WHEEL_R_IN - 6.0, Color(0.05, 0.06, 0.08, 0.93))
+	wheel.draw_arc(c, WHEEL_R_IN - 6.0, 0.0, TAU, 48, Color(1, 1, 1, 0.28), 2.0, true)
+	if u != null:
+		_wheel_text(font, u.uname, c + Vector2(0, -12), 17, Color.WHITE)
+		var n := maxi(MAX_AP, u.ap)
+		for k in n:
+			var px := c.x + (k - (n - 1) / 2.0) * 16.0
+			wheel.draw_circle(Vector2(px, c.y + 6.0), 5.5, Color(1.0, 0.85, 0.25) if k < u.ap else Color(0.3, 0.3, 0.33))
+		_wheel_text(font, "HP %d/%d" % [u.hp, u.max_hp], c + Vector2(0, 30), 12, Color(0.65, 0.95, 0.65))
+	# Descripción de la porción bajo el cursor
+	if wheel_hover >= 0 and wheel_hover < sl.size():
+		var s2: Dictionary = sl[wheel_hover]
+		var txt: String = s2["desc"]
+		if not s2["enabled"]:
+			txt = "No disponible: %s.\n%s" % [s2["why"], txt]
+		var w := 400.0
+		var y := c.y + WHEEL_R_OUT + 30.0
+		if y + 90.0 > wheel.size.y:
+			y = c.y - WHEEL_R_OUT - 100.0
+		wheel.draw_rect(Rect2(c.x - w / 2.0, y, w, 74.0), Color(0, 0, 0, 0.72))
+		wheel.draw_multiline_string(font, Vector2(c.x - w / 2.0 + 12.0, y + 22.0), txt, HORIZONTAL_ALIGNMENT_LEFT,
+			w - 24.0, 14, -1, Color(0.95, 0.95, 0.95) if s2["enabled"] else Color(1.0, 0.65, 0.6))
+
+
+func _draw_icon(kind: String, p: Vector2, r: float, col: Color) -> void:
+	var w := 2.6
+	match kind:
+		"shoot", "certero":
+			wheel.draw_arc(p, r * 0.62, 0.0, TAU, 28, col, w, true)
+			for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+				wheel.draw_line(p + d * r * 0.34, p + d * r * 1.0, col, w)
+			wheel.draw_circle(p, r * (0.14 if kind == "shoot" else 0.26), col)
+		"granada":
+			wheel.draw_circle(p + Vector2(0, r * 0.15), r * 0.58, col)
+			wheel.draw_rect(Rect2(p + Vector2(-r * 0.2, -r * 0.62), Vector2(r * 0.4, r * 0.28)), col)
+			wheel.draw_arc(p + Vector2(r * 0.32, -r * 0.62), r * 0.22, PI, TAU * 0.95, 10, col, w, true)
+		"rafaga":
+			for i in 3:
+				var o := Vector2((i - 1) * r * 0.55, 0)
+				wheel.draw_line(p + o + Vector2(-r * 0.15, r * 0.75), p + o + Vector2(r * 0.15, -r * 0.75), col, w * 1.6)
+		"carrera", "move":
+			var n := 3 if kind == "carrera" else 2
+			for i in n:
+				var o2 := Vector2((i - (n - 1) / 2.0) * r * 0.62, 0)
+				wheel.draw_polyline(PackedVector2Array([p + o2 + Vector2(-r * 0.3, -r * 0.65), p + o2 + Vector2(r * 0.3, 0),
+					p + o2 + Vector2(-r * 0.3, r * 0.65)]), col, w * 1.3, true)
+		"botiquin":
+			wheel.draw_rect(Rect2(p + Vector2(-r * 0.22, -r * 0.7), Vector2(r * 0.44, r * 1.4)), col)
+			wheel.draw_rect(Rect2(p + Vector2(-r * 0.7, -r * 0.22), Vector2(r * 1.4, r * 0.44)), col)
+		"watch":
+			wheel.draw_arc(p + Vector2(0, r * 0.55), r * 0.95, -PI * 0.78, -PI * 0.22, 20, col, w, true)
+			wheel.draw_arc(p + Vector2(0, -r * 0.55), r * 0.95, PI * 0.22, PI * 0.78, 20, col, w, true)
+			wheel.draw_circle(p, r * 0.30, col)
+			wheel.draw_circle(p, r * 0.12, Color(0, 0, 0, 0.8))
 
 
 # ---------- Vista ----------
@@ -1929,6 +2242,8 @@ func _update_laser() -> void:
 	laser_label.visible = false
 	if selected == null or not _can_act() or selected.ap <= 0 or not in_bounds(hover):
 		return
+	if wheel_open or action_mode == "move":
+		return
 	if skill_mode and not (selected.skill == "certero" or selected.skill == "rafaga"):
 		return
 	var t := unit_at(hover)
@@ -1970,12 +2285,14 @@ func _refresh_markers() -> void:
 	if selected != null:
 		_add_marker(selected.pos, Color(1, 0.9, 0.2, 0.5))
 		if _can_act() and selected.ap > 0 and not skill_mode:
-			for t in reachable(selected):
-				if t != selected.pos:
-					_add_marker(t, Color(0.3, 0.6, 1.0, 0.35))
-			for u in units:
-				if u.team == 1 and can_shoot(selected, u):
-					_add_marker(u.pos, _target_color(selected, u, 0.5))
+			if action_mode != "shoot":
+				for t in reachable(selected):
+					if t != selected.pos:
+						_add_marker(t, Color(0.3, 0.6, 1.0, 0.35))
+			if action_mode != "move":
+				for u in units:
+					if u.team == 1 and can_shoot(selected, u):
+						_add_marker(u.pos, _target_color(selected, u, 0.5))
 		elif skill_mode:
 			match selected.skill:
 				"granada":
@@ -2018,7 +2335,6 @@ func refresh() -> void:
 	hud_msg.text = message
 	var info := ""
 	if selected != null:
-		var s: Dictionary = SKILLS[selected.skill]
 		info = "%s (%s · %s)  HP %d/%d  AP %d  Puntería %d  Daño %d  Alcance %d  Mov %d" % [
 			selected.uname, selected.cls, selected.weapon, selected.hp, selected.max_hp, selected.ap,
 			selected.aim, selected.dmg, selected.rng, selected.move_range]
@@ -2033,14 +2349,8 @@ func refresh() -> void:
 				info += "\nObjetivo: %s — %s — %d%% de acierto" % [t.uname, COVER_NAMES[cover_level(selected, t)], hit_chance(selected, t, bonus)]
 			else:
 				info += "\nObjetivo: %s — sin línea de tiro" % t.uname
-		btn_skill.text = "[1] %s%s" % [s["name"], " (CD %d)" % selected.cd if selected.cd > 0 else ""]
-		btn_skill.tooltip_text = s["desc"]
-	else:
-		btn_skill.text = "[1] Habilidad"
-		btn_skill.tooltip_text = ""
+		if action_mode != "":
+			info += "   [Modo: %s]" % ("Mover" if action_mode == "move" else "Disparar")
 	hud_info.text = info
-	var can := _can_act()
-	btn_skill.disabled = not can or selected == null
-	btn_watch.disabled = not can or selected == null or selected.ap < 1 or selected.watch
-	btn_end.disabled = not can
+	btn_end.disabled = not _can_act()
 	_update_laser()
