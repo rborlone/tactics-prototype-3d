@@ -1,0 +1,38 @@
+{
+  "id": "a00253ec-be9b-4027-8259-fb3e4d2a1184",
+  "nombreMision": "Emboscada en el cañón",
+  "escenario": "Cantera",
+  "historia": "El único camino atraviesa un cañón estrecho y los francotiradores enemigos ya ocupan las alturas. Tú decides quién forma la cuadrilla: lo que lleves determina cómo te abres paso.",
+  "objetivo": "Rompe la emboscada eliminando a todos los enemigos.",
+  "tableroWidth": 24,
+  "tableroHeight": 36,
+  "dificultad": "Difícil",
+  "obstaculos": {
+    "altos": 20,
+    "bajos": 30
+  },
+  "tamanoCuadrilla": 4,
+  "cuadrilla": [],
+  "enemigos": [
+    {
+      "clase": "Francotirador",
+      "arma": "Longshot",
+      "cantidad": 2
+    },
+    {
+      "clase": "Pesado",
+      "arma": "Escopeta",
+      "cantidad": 2
+    },
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 2
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 1
+    }
+  ]
+}

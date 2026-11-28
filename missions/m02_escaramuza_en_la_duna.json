@@ -1,0 +1,43 @@
+{
+  "id": "8d102543-b955-4196-89ee-ddbcfc2d0456",
+  "nombreMision": "Escaramuza en la duna",
+  "escenario": "Desierto",
+  "historia": "Una patrulla enemiga se acerca a tu campamento. Es una misión corta para tomar el pulso al combate: cobertura, flanqueo y vigilancia bastan para resolverla.",
+  "objetivo": "Elimina a la patrulla enemiga.",
+  "tableroWidth": 16,
+  "tableroHeight": 12,
+  "dificultad": "Fácil",
+  "obstaculos": {
+    "altos": 5,
+    "bajos": 8
+  },
+  "cuadrilla": [
+    {
+      "nombre": "Diaz",
+      "clase": "Soldado",
+      "arma": "Lancer"
+    },
+    {
+      "nombre": "Kait",
+      "clase": "Francotirador",
+      "arma": "Longshot"
+    },
+    {
+      "nombre": "Mira",
+      "clase": "Apoyo",
+      "arma": "Pistola"
+    }
+  ],
+  "enemigos": [
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 2
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 1
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "id": "19cdc8ce-5ecc-431a-988b-6251a6119b96",
+  "nombreMision": "Asalto a la cantera",
+  "escenario": "Cantera",
+  "historia": "El enemigo ha fortificado una gran cantera de cuarenta casillas de ancho. Es la misión más grande hasta ahora: elige a cinco soldados y prepara un asalto por varios frentes.",
+  "objetivo": "Toma la cantera eliminando a toda la guarnición.",
+  "tableroWidth": 40,
+  "tableroHeight": 30,
+  "dificultad": "Normal",
+  "obstaculos": {
+    "altos": 30,
+    "bajos": 45
+  },
+  "tamanoCuadrilla": 5,
+  "cuadrilla": [],
+  "enemigos": [
+    {
+      "clase": "Pesado",
+      "arma": "Escopeta",
+      "cantidad": 3
+    },
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 3
+    },
+    {
+      "clase": "Francotirador",
+      "arma": "Longshot",
+      "cantidad": 1
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 2
+    },
+    {
+      "clase": "Apoyo",
+      "arma": "Hammerburst",
+      "cantidad": 1
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "id": "f98fa92c-4198-446d-8e67-1c2f4e71a8ef",
+  "nombreMision": "Último bastión",
+  "escenario": "Instalación",
+  "historia": "Tres soldados contra ocho. Es un desafío para quien ya domina el juego: el enemigo es más numeroso y aguanta más golpes, así que cada casilla de cobertura cuenta.",
+  "objetivo": "Resiste y elimina a todos los atacantes.",
+  "tableroWidth": 18,
+  "tableroHeight": 18,
+  "dificultad": "Difícil",
+  "obstaculos": {
+    "altos": 12,
+    "bajos": 18
+  },
+  "cuadrilla": [
+    {
+      "nombre": "Cole",
+      "clase": "Pesado",
+      "arma": "Escopeta"
+    },
+    {
+      "nombre": "Mira",
+      "clase": "Apoyo",
+      "arma": "Pistola"
+    },
+    {
+      "nombre": "Diaz",
+      "clase": "Soldado",
+      "arma": "Hammerburst"
+    }
+  ],
+  "enemigos": [
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 3
+    },
+    {
+      "clase": "Pesado",
+      "arma": "Hammerburst",
+      "cantidad": 1
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 2
+    },
+    {
+      "clase": "Francotirador",
+      "arma": "Longshot",
+      "cantidad": 1
+    },
+    {
+      "clase": "Apoyo",
+      "arma": "Lancer",
+      "cantidad": 1
+    }
+  ]
+}

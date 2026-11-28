@@ -5,8 +5,8 @@ extends Node3D
 ## ESPACIO: fin de turno | ESC / clic der.: cancelar | R: volver al menú
 ## Cámara: Q/E rotar | rueda del ratón zoom | flechas mover
 
-const W := 14
-const H := 9
+var W := 14  # ancho del tablero (lo fija cada misión)
+var H := 9   # alto del tablero
 const MAX_AP := 2
 const SQUAD_SIZE := 3
 const DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
@@ -14,8 +14,6 @@ const COVER_PENALTY: Array[int] = [0, 25, 45]  # ninguna, media, total
 const COVER_NAMES: Array[String] = ["EXPUESTO", "COBERTURA MEDIA", "COBERTURA TOTAL"]
 const COVER_COLORS: Array[Color] = [Color(1.0, 0.15, 0.15), Color(1.0, 0.65, 0.15), Color(0.35, 0.7, 1.0)]
 const CLASS_ORDER: Array[String] = ["Soldado", "Francotirador", "Pesado", "Explorador", "Apoyo"]
-const PLAYER_SPAWNS: Array[Vector2i] = [Vector2i(1, 2), Vector2i(1, 4), Vector2i(1, 6)]
-const ENEMY_SPAWNS: Array[Vector2i] = [Vector2i(12, 2), Vector2i(12, 5), Vector2i(11, 7), Vector2i(12, 8)]
 
 # Estadísticas por clase
 const CLS := {
@@ -64,8 +62,7 @@ const CLASS_VALUE := {"Soldado": 1.0, "Francotirador": 1.5, "Pesado": 0.8, "Expl
 # Distancia ideal de combate de cada clase para la IA (el francotirador usa alcance - 2)
 const IDEAL_DIST := {"Soldado": 5, "Pesado": 4, "Explorador": 3, "Apoyo": 6}
 
-const COVER_X_MIN := 3  # los obstáculos aleatorios solo aparecen entre estas columnas,
-const COVER_X_MAX := 10  # para no tapar las zonas de despliegue
+const COVER_MARGIN := 4  # los obstáculos no aparecen a menos de esta distancia de las zonas de despliegue
 
 # Habilidades de clase (la Vigilancia es común a todas)
 const SKILLS := {
@@ -99,6 +96,52 @@ const QUALITY_DESC: Array[String] = [
 	"Añade MSAA 2x (bordes más limpios). Pensada para una tarjeta gráfica dedicada.",
 ]
 const SETTINGS_PATH := "user://settings.cfg"
+const ANIM_SPEED_NAMES: Array[String] = ["Lenta", "Normal", "Rápida", "Muy rápida"]
+const ANIM_SPEEDS: Array[float] = [0.75, 1.0, 1.6, 2.5]
+const HELP_TEXT := """[b]Objetivo[/b]
+Elimina a todos los enemigos antes de que eliminen a tu escuadra.
+
+[b]Turnos y puntos de acción (AP)[/b]
+Cada soldado tiene 2 AP por turno. Mover, disparar, usar la habilidad de clase o ponerse en vigilancia cuestan AP; la rueda de acciones muestra el costo de cada cosa. Una baja devuelve 1 AP a quien la causa.
+
+[b]Cobertura y flanqueo[/b]
+El láser y la etiqueta de cada enemigo indican su cobertura: [color=#ff6666]rojo = expuesto[/color], [color=#ffaa33]naranja = cobertura media (-25% de acierto)[/color], [color=#66b8ff]azul = cobertura total (-45%)[/color]. Atacar desde un lado sin cobertura (flanquear) la ignora. Las coberturas altas también bloquean la línea de visión.
+
+[b]Vigilancia[/b]
+El soldado dispara (-10 de puntería) al primer rival que se mueva a su vista durante el turno contrario. Vale para los dos bandos.
+
+[b]Controles[/b]
+Clic: seleccionar, mover o disparar
+Clic derecho o Tab: rueda de acciones
+1: habilidad de clase    2: vigilancia    Espacio: fin de turno
+ESC: cancelar o abrir este menú    R: reiniciar misión
+Q / E: rotar la cámara    Rueda del mouse: zoom    Flechas: mover la cámara
+F11: pantalla completa"""
+# Misiones: carpetas donde se buscan los .json (las del juego y las del jugador)
+const MISSION_DIRS: Array[String] = ["res://missions", "user://missions"]
+const MIN_BOARD := 8
+const MAX_BOARD := 80
+const MAX_UNITS := 14
+
+# Escenarios: terreno, luz, cielo y niebla de cada ambientación
+const SCENARIOS := {
+	"Desierto": {"ground": "aerial_sand", "tile": 3.0, "slab": "concrete_floor_01", "sky": true, "bg": Color(0.05, 0.06, 0.08),
+		"sun_color": Color(1.0, 0.68, 0.42), "sun_energy": 1.35, "sun_rot": Vector3(-26, -52, 0),
+		"fill_color": Color(0.55, 0.65, 0.90), "fill_energy": 0.18, "ambient": Color(0.58, 0.42, 0.32), "ambient_energy": 0.85,
+		"fog": Color(0.62, 0.40, 0.26), "fog_density": 0.010, "exposure": 1.0, "saturation": 1.10, "rocas": 1.0, "chatarra": 1},
+	"Cantera": {"ground": "rock_ground_02", "tile": 2.5, "slab": "concrete_floor_01", "sky": true, "bg": Color(0.05, 0.06, 0.08),
+		"sun_color": Color(1.0, 0.93, 0.82), "sun_energy": 1.55, "sun_rot": Vector3(-44, -38, 0),
+		"fill_color": Color(0.60, 0.68, 0.85), "fill_energy": 0.22, "ambient": Color(0.52, 0.50, 0.50), "ambient_energy": 0.85,
+		"fog": Color(0.55, 0.57, 0.62), "fog_density": 0.007, "exposure": 0.95, "saturation": 0.95, "rocas": 1.8, "chatarra": 1},
+	"Instalación": {"ground": "concrete_floor_01", "tile": 2.0, "slab": "rust_coarse_01", "sky": true, "bg": Color(0.05, 0.06, 0.08),
+		"sun_color": Color(0.82, 0.90, 1.0), "sun_energy": 1.05, "sun_rot": Vector3(-50, 25, 0),
+		"fill_color": Color(1.0, 0.75, 0.55), "fill_energy": 0.22, "ambient": Color(0.34, 0.40, 0.50), "ambient_energy": 0.95,
+		"fog": Color(0.13, 0.17, 0.23), "fog_density": 0.015, "exposure": 1.0, "saturation": 0.95, "rocas": 0.6, "chatarra": 3},
+	"Noche": {"ground": "aerial_sand", "tile": 3.0, "slab": "concrete_floor_01", "sky": false, "bg": Color(0.015, 0.025, 0.06),
+		"sun_color": Color(0.55, 0.68, 1.0), "sun_energy": 0.70, "sun_rot": Vector3(-38, -20, 0),
+		"fill_color": Color(0.35, 0.45, 0.80), "fill_energy": 0.12, "ambient": Color(0.12, 0.16, 0.30), "ambient_energy": 1.10,
+		"fog": Color(0.03, 0.05, 0.11), "fog_density": 0.020, "exposure": 1.2, "saturation": 1.0, "rocas": 1.0, "chatarra": 1},
+}
 const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ... floor_3.png
 const LOOPING_ANIMS: Array[String] = ["idle", "run"]
 const CLASS_SCALE := {
@@ -177,6 +220,55 @@ var hud_layer: CanvasLayer
 var hud_msg: Label
 var hud_info: Label
 var btn_end: Button
+var missions: Array[Dictionary] = []
+var current_mission: Dictionary = {}
+var squad_mission: Dictionary = {}
+var current_scenario := "Desierto"
+var mission_diff := 1
+var player_spawns: Array[Vector2i] = []
+var enemy_spawns: Array[Vector2i] = []
+var player_yaw := -90.0
+var enemy_yaw := 90.0
+var board_root: Node3D
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
+var cam_max := 30.0
+var mission_layer: CanvasLayer
+var mission_list: ItemList
+var mission_title: Label
+var mission_meta: Label
+var mission_detail: RichTextLabel
+var mission_json: TextEdit
+var mission_json_btn: Button
+var mission_start_btn: Button
+var selected_mission := -1
+var btn_menu: Button
+var pause_layer: CanvasLayer
+var pause_open := false
+var pause_page := "main"
+var pause_pages := {}
+var log_view: RichTextLabel
+var log_filter := 0
+var log_status: Label
+var status_view: RichTextLabel
+var confirm_label: Label
+var confirm_yes := Callable()
+var end_layer: CanvasLayer
+var end_title: Label
+var end_sub: Label
+var end_stats: RichTextLabel
+var battle_log: Array[Dictionary] = []   # {turn, side (0 tú, 1 enemigo, 2 sistema), text}
+var turn_number := 1
+var stats := {}
+var mission_info := {}
+var last_mission := {}
+var anim_speed_choice := 1
+var show_grid := true
+var cam_speed := 1.0
+var grid_node: MeshInstance3D
+## Sobrevive a reload_current_scene(): reiniciar o volver al inicio recarga la escena entera, lo que
+## cancela con seguridad cualquier animación o turno enemigo en curso.
+static var _persist: Dictionary = {}
 var wheel_layer: CanvasLayer
 var wheel: Control
 var wheel_open := false
@@ -191,15 +283,35 @@ var menu_descs: Array[Label] = []
 func _ready() -> void:
 	randomize()
 	_load_settings()
+	if _persist.has("squad"):  # tras un reinicio se recuerdan las elecciones del menú
+		squad_choice.assign(_persist["squad"])
+		weapon_choice.assign(_persist["weapons"])
+		density_choice = _persist["density"]
+		difficulty_choice = _persist["difficulty"]
+		stage = _persist.get("stage", {})
 	_build_environment()
 	_apply_quality()
-	_build_board()
+	_apply_settings()
 	_build_hud()
-	_build_menu()
+	_init_menu_layer()
+	_build_mission_screen()
+	_load_missions()
 	_build_camera()
 	_build_laser()
 	_build_wheel()
-	_show_menu()
+	_build_pause()
+	_build_end_screen()
+	var pending: String = _persist.get("pending", "")
+	_persist.erase("pending")
+	match pending:
+		"same":
+			current_mission = _persist.get("mission", {})
+			_start_mission(true)
+		"new":
+			current_mission = _persist.get("mission", {})
+			_start_mission(false)
+		_:
+			_show_menu()
 
 
 # ---------- Construcción de la escena ----------
@@ -294,11 +406,13 @@ func _build_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 34.0
 	add_child(sun)
+	sun_light = sun
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-35, 140, 0)
 	fill.light_color = Color(0.55, 0.65, 0.90) if real else Color(0.45, 0.60, 1.0)
 	fill.light_energy = 0.18 if real else 0.40
 	add_child(fill)
+	fill_light = fill
 
 
 ## Aplica el nivel de calidad: cada nivel suma un efecto (ver QUALITY_NAMES).
@@ -317,12 +431,25 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		quality_choice = clampi(int(cfg.get_value("graficos", "calidad", 1)), 0, QUALITY_NAMES.size() - 1)
+		anim_speed_choice = clampi(int(cfg.get_value("juego", "velocidad_anim", 1)), 0, ANIM_SPEEDS.size() - 1)
+		show_grid = bool(cfg.get_value("juego", "rejilla", true))
+		cam_speed = clampf(float(cfg.get_value("juego", "camara", 1.0)), 0.5, 2.0)
 
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("graficos", "calidad", quality_choice)
+	cfg.set_value("juego", "velocidad_anim", anim_speed_choice)
+	cfg.set_value("juego", "rejilla", show_grid)
+	cfg.set_value("juego", "camara", cam_speed)
 	cfg.save(SETTINGS_PATH)
+
+
+## Velocidad de animaciones y rejilla (la calidad gráfica se aplica en _apply_quality).
+func _apply_settings() -> void:
+	Engine.time_scale = ANIM_SPEEDS[anim_speed_choice]
+	if grid_node != null:
+		grid_node.visible = show_grid
 
 
 ## Materiales del suelo: [variante][0 = casilla clara, 1 = casilla oscura]. Vacío si no hay texturas.
@@ -347,15 +474,286 @@ func _floor_materials() -> Array:
 
 
 func _build_board() -> void:
+	# El tablero se construye al empezar cada misión, con el tamaño y el escenario de esa misión.
+	if board_root != null:
+		board_root.queue_free()
+	board_root = Node3D.new()
+	add_child(board_root)
 	cover_root = Node3D.new()
-	add_child(cover_root)
+	board_root.add_child(cover_root)
 	markers = Node3D.new()
-	add_child(markers)
+	board_root.add_child(markers)
+	grid_node = null
+	var scn: Dictionary = SCENARIOS.get(current_scenario, SCENARIOS["Desierto"])
 	if _realistic_assets_available():
-		_build_realistic_ground()
-		_scatter_decor()
+		_build_realistic_ground(scn)
+		_scatter_decor(scn)
 	else:
 		_build_board_tiles()
+	_apply_settings()
+
+
+## Ajusta la iluminación, la niebla y el cielo al escenario de la misión.
+func _apply_scenario(scn_name: String) -> void:
+	current_scenario = scn_name
+	if world_env == null or sun_light == null or not ResourceLoader.exists(HDRI_PATH):
+		return
+	var s: Dictionary = SCENARIOS[scn_name]
+	var env := world_env.environment
+	env.ambient_light_color = s["ambient"]
+	env.ambient_light_energy = s["ambient_energy"]
+	env.fog_light_color = s["fog"]
+	env.fog_density = s["fog_density"]
+	env.tonemap_exposure = s["exposure"]
+	env.adjustment_saturation = s["saturation"]
+	if s["sky"]:
+		env.background_mode = Environment.BG_SKY
+	else:
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = s["bg"]
+	sun_light.light_color = s["sun_color"]
+	sun_light.light_energy = s["sun_energy"]
+	sun_light.rotation_degrees = s["sun_rot"]
+	fill_light.light_color = s["fill_color"]
+	fill_light.light_energy = s["fill_energy"]
+
+
+func _build_realistic_ground(scn: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(current_mission.get("id", "base")))  # el terreno de cada misión siempre es el mismo
+	var ground_tex: String = scn["ground"]
+	if not ResourceLoader.exists(REAL_DIR + "textures/%s_diff.jpg" % ground_tex):
+		ground_tex = "aerial_sand"
+	var sand := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	var span := maxf(W, H) + 140.0
+	plane.size = Vector2(span, span)
+	sand.mesh = plane
+	sand.material_override = _pbr_material(ground_tex, float(scn["tile"]))
+	sand.position.y = -0.01
+	board_root.add_child(sand)
+	# Losas de una instalación abandonada, alineadas a la grilla (más cuanto mayor es el tablero)
+	var slab_tex: String = scn["slab"]
+	if not ResourceLoader.exists(REAL_DIR + "textures/%s_diff.jpg" % slab_tex):
+		slab_tex = "concrete_floor_01"
+	for i in clampi(int(W * H / 140.0), 2, 14):
+		var w := rng.randi_range(3, mini(8, W))
+		var h := rng.randi_range(2, mini(4, H))
+		var x0 := rng.randi_range(0, W - w)
+		var y0 := rng.randi_range(0, H - h)
+		var slab := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, 0.02, h)
+		slab.mesh = bm
+		var slab_mat := _pbr_material(slab_tex, 2.0)
+		slab_mat.albedo_color = Color(0.62, 0.58, 0.55)
+		slab.material_override = slab_mat
+		slab.position = _tile_to_world(Vector2i(x0, y0)) + Vector3((w - 1) / 2.0, 0.01 + i * 0.0004, (h - 1) / 2.0)
+		board_root.add_child(slab)
+	# Líneas de la grilla, tenues, para que se lean las casillas sin romper el realismo
+	var grid := ImmediateMesh.new()
+	grid.surface_begin(Mesh.PRIMITIVE_LINES)
+	for x in W + 1:
+		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, -H / 2.0))
+		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, H / 2.0))
+	for y in H + 1:
+		grid.surface_add_vertex(Vector3(-W / 2.0, 0.025, y - H / 2.0))
+		grid.surface_add_vertex(Vector3(W / 2.0, 0.025, y - H / 2.0))
+	grid.surface_end()
+	var gm := MeshInstance3D.new()
+	gm.mesh = grid
+	var line_mat := _unshaded_mat()
+	line_mat.albedo_color = Color(1, 1, 1, 0.07)
+	gm.material_override = line_mat
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	grid_node = gm
+	board_root.add_child(gm)
+
+
+func _limit_visibility(node: Node, dist: float) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).visibility_range_end = dist
+	for c in node.get_children():
+		_limit_visibility(c, dist)
+
+
+## Acantilados, rocas e instalaciones abandonadas alrededor del tablero (fuera de la zona de juego).
+func _scatter_decor(scn: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(current_mission.get("id", "base"))) + 99
+	var decor := Node3D.new()
+	board_root.add_child(decor)
+	var hw := W / 2.0
+	var hh := H / 2.0
+	# Acantilados al fondo (norte) y a los lados; el sur, por donde mira la cámara, queda despejado
+	var n_back := maxi(2, ceili(W / 14.0))
+	for i in n_back:
+		var c := _load_prop("namaqualand_cliff_01", -1.0, rng.randf_range(11.0, 14.0))
+		if c != null:
+			c.position = Vector3(-hw + (i + 0.5) * W / float(n_back), -0.1, -hh - rng.randf_range(4.0, 6.0))
+			c.rotation_degrees.y = 180.0 * rng.randi_range(0, 1)
+			decor.add_child(c)
+	var n_side := maxi(1, ceili(H / 16.0))
+	for side in [-1, 1]:
+		for i in n_side:
+			var c2 := _load_prop("namaqualand_cliff_01", -1.0, rng.randf_range(10.0, 13.0))
+			if c2 != null:
+				c2.position = Vector3(side * (hw + rng.randf_range(4.0, 6.5)), -0.1, -hh + (i + 0.5) * H / float(n_side))
+				c2.rotation_degrees.y = -90.0 * side
+				decor.add_child(c2)
+	# Rocas repartidas alrededor (nunca dentro del tablero ni de su margen)
+	var rocks := ["namaqualand_boulder_02", "boulder_01", "namaqualand_boulders_01", "namaqualand_boulders_01"]
+	var want := clampi(int((W + H) * 0.35 * float(scn.get("rocas", 1.0))), 8, 36)
+	var tries := 0
+	var placed := 0
+	while placed < want and tries < want * 25:
+		tries += 1
+		var pos := Vector3(rng.randf_range(-hw - 11.0, hw + 11.0), 0.0, rng.randf_range(-hh - 11.0, hh + 7.0))
+		if absf(pos.x) < hw + 1.8 and pos.z > -hh - 1.8 and pos.z < hh + 1.8:
+			continue
+		var kind: String = rocks[rng.randi_range(0, rocks.size() - 1)]
+		var len := rng.randf_range(1.2, 2.4) if kind != "namaqualand_boulders_01" else rng.randf_range(1.0, 1.6)
+		var r := _load_prop(kind, -1.0, len)
+		if r == null:
+			continue
+		r.position = pos
+		r.rotation_degrees.y = rng.randf_range(0.0, 360.0)
+		decor.add_child(r)
+		placed += 1
+	# Restos industriales del puesto abandonado (más en los escenarios industriales)
+	for k in maxi(1, int(scn.get("chatarra", 1))):
+		var sx := 1.0 if rng.randf() < 0.5 else -1.0
+		var cx := sx * (hw + rng.randf_range(2.0, 3.2))
+		var cz := rng.randf_range(-hh * 0.6, hh * 0.6)
+		var junk := [["old_military_compressor", Vector3(cx, 0, cz), 1.5, rng.randf_range(0.0, 90.0)],
+			["barrel_03", Vector3(cx + 0.6, 0, cz + 1.8), 0.9, 0.0], ["barrel_03", Vector3(cx + 1.2, 0, cz + 2.5), 0.9, 30.0],
+			["barrel_03", Vector3(cx + 0.3, 0, cz + 2.7), 0.9, 80.0], ["metal_jerrycan", Vector3(cx + 0.9, 0, cz + 3.3), 0.45, 20.0],
+			["old_military_crate", Vector3(cx - 0.2, 0, cz - 2.2), -1.0, 15.0]]
+		for j in junk:
+			var prop: Node3D
+			if j[2] > 0.0:
+				prop = _load_prop(j[0], j[2])
+			else:
+				prop = _load_prop(j[0], -1.0, 1.4)
+			if prop != null:
+				prop.position = j[1]
+				prop.rotation_degrees.y = j[3]
+				decor.add_child(prop)
+	_limit_visibility(decor, 120.0)
+
+
+## Tablero de casillas con texturas generadas por código (respaldo si no hay assets realistas).
+func _build_board_tiles() -> void:
+	var mats := _floor_materials()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20260101  # el suelo siempre se ve igual
+	for x in W:
+		for y in H:
+			var base := _tile_to_world(Vector2i(x, y))
+			var dark := (x + y) % 2 == 1
+			if mats.is_empty():
+				var shade := 0.34 if dark else 0.30
+				board_root.add_child(_box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color(shade, shade + 0.03, shade)))
+				continue
+			# Variante de textura al azar (la placa lisa es la más común) y giro de 90°.
+			var r := rng.randf()
+			var variant := 0 if r < 0.55 else (1 if r < 0.65 else (2 if r < 0.85 else 3))
+			var tile := _box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color.WHITE)
+			tile.material_override = mats[variant][1 if dark else 0]
+			tile.rotation_degrees.y = rng.randi_range(0, 3) * 90.0
+			board_root.add_child(tile)
+	# Piso oscuro bajo el tablero: evita el vacío negro alrededor y deja ver las juntas.
+	board_root.add_child(_box(Vector3(maxf(W, H) + 30.0, 0.1, maxf(W, H) + 30.0), Vector3(0, -0.26, 0), Color(0.045, 0.05, 0.06)))
+
+
+## Mapa clásico fijo del tablero de 14×9.
+func _classic_cover() -> void:
+	for p in [Vector2i(4, 2), Vector2i(4, 3), Vector2i(7, 5), Vector2i(7, 6), Vector2i(9, 1), Vector2i(10, 7)]:
+		cover[p] = 2
+	for p in [Vector2i(3, 6), Vector2i(5, 5), Vector2i(6, 2), Vector2i(8, 3), Vector2i(8, 4), Vector2i(10, 4), Vector2i(11, 2)]:
+		cover[p] = 1
+
+
+## Puntos de despliegue: el jugador en un extremo del tablero y el enemigo en el opuesto, en una o
+## varias filas. En un tablero apaisado van a oeste y este; en uno alargado, a sur (cerca de la
+## cámara) y norte.
+func _compute_spawns(n_players: int, n_enemies: int) -> void:
+	var horizontal := W >= H
+	player_spawns = _edge_positions(n_players, horizontal, true)
+	enemy_spawns = _edge_positions(n_enemies, horizontal, false)
+	player_yaw = -90.0 if horizontal else 0.0
+	enemy_yaw = 90.0 if horizontal else 180.0
+
+
+func _edge_positions(n: int, horizontal: bool, is_player: bool) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var length := H if horizontal else W
+	var per_row := maxi(1, (length - 2) / 2)
+	var row := 0
+	var placed := 0
+	while placed < n:
+		var cnt := mini(per_row, n - placed)
+		for k in cnt:
+			var along := clampi(roundi((k + 0.5) * float(length) / cnt - 0.5) + (row % 2), 1, length - 2)
+			var depth := 1 + row
+			if horizontal:
+				out.append(Vector2i(depth if is_player else W - 1 - depth, along))
+			else:
+				out.append(Vector2i(along, (H - 1 - depth) if is_player else depth))
+		placed += cnt
+		row += 1
+	return out
+
+
+## Genera los obstáculos de la misión. Reintenta hasta que todas las casillas libres queden
+## conectadas (sin bolsillos cerrados ni unidades bloqueadas).
+func _generate_cover_for(m: Dictionary) -> void:
+	cover.clear()
+	if m.get("clasico", false) and W == 14 and H == 9:
+		_classic_cover()
+		return
+	var horizontal := W >= H
+	var spawn_set := {}
+	for p in player_spawns + enemy_spawns:
+		spawn_set[p] = true
+	var cells: Array[Vector2i] = []
+	for x in W:
+		for y in H:
+			var along := x if horizontal else y
+			var limit := W if horizontal else H
+			if along < COVER_MARGIN or along >= limit - COVER_MARGIN or spawn_set.has(Vector2i(x, y)):
+				continue  # las zonas de despliegue quedan despejadas
+			cells.append(Vector2i(x, y))
+	var full_n: int = int(m["altos"])
+	var half_n: int = int(m["bajos"])
+	for shrink in 3:  # si no hay un reparto conectado, se prueba con menos obstáculos
+		var f := full_n >> shrink
+		var h := half_n >> shrink
+		f = mini(f, cells.size())
+		h = mini(h, cells.size() - f)
+		for attempt in 60:
+			cover.clear()
+			cells.shuffle()
+			for i in f + h:
+				cover[cells[i]] = 2 if i < f else 1
+			if _is_connected():
+				return
+	cover.clear()
+
+
+func _is_connected() -> bool:
+	var start: Vector2i = player_spawns[0]
+	var seen := {start: true}
+	var queue: Array[Vector2i] = [start]
+	while not queue.is_empty():
+		var cur: Vector2i = queue.pop_front()
+		for d in DIRS:
+			var n: Vector2i = cur + d
+			if seen.has(n) or not in_bounds(n) or cover.has(n):
+				continue
+			seen[n] = true
+			queue.append(n)
+	return seen.size() == W * H - cover.size()
 
 
 func _realistic_assets_available() -> bool:
@@ -383,50 +781,6 @@ func _pbr_material(tex_id: String, tile_m: float) -> StandardMaterial3D:
 	m.uv1_scale = Vector3.ONE / tile_m
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return m
-
-
-func _build_realistic_ground() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7  # el terreno siempre es el mismo
-	var sand := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(90, 90)
-	sand.mesh = plane
-	sand.material_override = _pbr_material("aerial_sand", 3.0)
-	sand.position.y = -0.01
-	add_child(sand)
-	# Losas de concreto de una instalación abandonada, alineadas a la grilla
-	for i in 2:
-		var w := rng.randi_range(3, 6)
-		var h := rng.randi_range(2, 3)
-		var x0 := rng.randi_range(0, W - w)
-		var y0 := rng.randi_range(0, H - h)
-		var slab := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(w, 0.02, h)
-		slab.mesh = bm
-		var slab_mat := _pbr_material("concrete_floor_01", 2.0)
-		slab_mat.albedo_color = Color(0.62, 0.58, 0.55)
-		slab.material_override = slab_mat
-		slab.position = _tile_to_world(Vector2i(x0, y0)) + Vector3((w - 1) / 2.0, 0.01 + i * 0.0004, (h - 1) / 2.0)
-		add_child(slab)
-	# Líneas de la grilla, tenues, para que se lean las casillas sin romper el realismo
-	var grid := ImmediateMesh.new()
-	grid.surface_begin(Mesh.PRIMITIVE_LINES)
-	for x in W + 1:
-		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, -H / 2.0))
-		grid.surface_add_vertex(Vector3(x - W / 2.0, 0.025, H / 2.0))
-	for y in H + 1:
-		grid.surface_add_vertex(Vector3(-W / 2.0, 0.025, y - H / 2.0))
-		grid.surface_add_vertex(Vector3(W / 2.0, 0.025, y - H / 2.0))
-	grid.surface_end()
-	var gm := MeshInstance3D.new()
-	gm.mesh = grid
-	var line_mat := _unshaded_mat()
-	line_mat.albedo_color = Color(1, 1, 1, 0.07)
-	gm.material_override = line_mat
-	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(gm)
 
 
 ## Límites (AABB) de un modelo en su espacio local, sin necesidad de estar en el árbol.
@@ -555,126 +909,6 @@ func _cover_prop(level: int, base: Vector3) -> Node3D:
 	return holder
 
 
-## Acantilados, rocas e instalaciones abandonadas alrededor del tablero (fuera de la zona de juego).
-func _scatter_decor() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 99
-	var decor := Node3D.new()
-	add_child(decor)
-	var cliffs := [[Vector3(-4.5, -0.1, -9.0), 11.0, 0.0], [Vector3(6.0, -0.1, -9.5), 13.0, 180.0],
-		[Vector3(-13.0, -0.1, -1.0), 10.0, 90.0]]
-	for spec in cliffs:
-		var c := _load_prop("namaqualand_cliff_01", -1.0, spec[1])
-		if c != null:
-			c.position = spec[0]
-			c.rotation_degrees.y = spec[2]
-			decor.add_child(c)
-	# Rocas repartidas en el borde (nunca dentro del tablero ni de su margen)
-	var rocks := ["namaqualand_boulder_02", "boulder_01", "namaqualand_boulders_01", "namaqualand_boulders_01"]
-	var tries := 0
-	var placed := 0
-	while placed < 8 and tries < 200:
-		tries += 1
-		var pos := Vector3(rng.randf_range(-12.0, 12.0), 0.0, rng.randf_range(-8.5, 8.0))
-		if absf(pos.x) < 8.2 and pos.z > -5.8 and pos.z < 5.6:
-			continue
-		var kind: String = rocks[rng.randi_range(0, rocks.size() - 1)]
-		var len := rng.randf_range(1.2, 2.4) if kind != "namaqualand_boulders_01" else rng.randf_range(1.0, 1.6)
-		var r := _load_prop(kind, -1.0, len)
-		if r == null:
-			continue
-		r.position = pos
-		r.rotation_degrees.y = rng.randf_range(0.0, 360.0)
-		decor.add_child(r)
-		placed += 1
-	# Restos industriales del puesto abandonado
-	var junk := [["old_military_compressor", Vector3(-9.8, 0, 4.2), 1.5, 40.0], ["barrel_03", Vector3(9.6, 0, -4.6), 0.9, 0.0],
-		["barrel_03", Vector3(10.2, 0, -3.9), 0.9, 30.0], ["barrel_03", Vector3(9.3, 0, -3.7), 0.9, 80.0],
-		["metal_jerrycan", Vector3(9.9, 0, -5.4), 0.45, 20.0], ["old_military_crate", Vector3(-9.0, 0, -3.4), -1.0, 15.0]]
-	for j in junk:
-		var prop: Node3D
-		if j[2] > 0.0:
-			prop = _load_prop(j[0], j[2])
-		else:
-			prop = _load_prop(j[0], -1.0, 1.4)
-		if prop != null:
-			prop.position = j[1]
-			prop.rotation_degrees.y = j[3]
-			decor.add_child(prop)
-
-
-## Tablero de casillas con texturas generadas por código (respaldo si no hay assets realistas).
-func _build_board_tiles() -> void:
-	var mats := _floor_materials()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20260101  # el suelo siempre se ve igual
-	for x in W:
-		for y in H:
-			var base := _tile_to_world(Vector2i(x, y))
-			var dark := (x + y) % 2 == 1
-			if mats.is_empty():
-				var shade := 0.34 if dark else 0.30
-				add_child(_box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color(shade, shade + 0.03, shade)))
-				continue
-			# Variante de textura al azar (la placa lisa es la más común) y giro de 90°.
-			var r := rng.randf()
-			var variant := 0 if r < 0.55 else (1 if r < 0.65 else (2 if r < 0.85 else 3))
-			var tile := _box(Vector3(0.96, 0.2, 0.96), base + Vector3(0, -0.1, 0), Color.WHITE)
-			tile.material_override = mats[variant][1 if dark else 0]
-			tile.rotation_degrees.y = rng.randi_range(0, 3) * 90.0
-			add_child(tile)
-	# Piso oscuro bajo el tablero: evita el vacío negro alrededor y deja ver las juntas.
-	add_child(_box(Vector3(40, 0.1, 40), Vector3(0, -0.26, 0), Color(0.045, 0.05, 0.06)))
-
-
-## Mapa clásico fijo (densidad 0).
-func _classic_cover() -> void:
-	for p in [Vector2i(4, 2), Vector2i(4, 3), Vector2i(7, 5), Vector2i(7, 6), Vector2i(9, 1), Vector2i(10, 7)]:
-		cover[p] = 2
-	for p in [Vector2i(3, 6), Vector2i(5, 5), Vector2i(6, 2), Vector2i(8, 3), Vector2i(8, 4), Vector2i(10, 4), Vector2i(11, 2)]:
-		cover[p] = 1
-
-
-## Genera los obstáculos de la misión. Reintenta hasta que todas las casillas libres
-## queden conectadas (sin bolsillos cerrados ni unidades bloqueadas).
-func _generate_cover(density: int) -> void:
-	cover.clear()
-	if density <= 0:
-		_classic_cover()
-		return
-	var counts: Array = DENSITY_COUNTS[density]
-	var full_n: int = counts[0]
-	var half_n: int = counts[1]
-	var cells: Array[Vector2i] = []
-	for x in range(COVER_X_MIN, COVER_X_MAX + 1):
-		for y in H:
-			cells.append(Vector2i(x, y))
-	for attempt in 60:
-		cover.clear()
-		cells.shuffle()
-		for i in full_n + half_n:
-			cover[cells[i]] = 2 if i < full_n else 1
-		if _is_connected():
-			return
-	# Si no hubo suerte tras 60 intentos, usa el mapa clásico (que siempre es válido).
-	cover.clear()
-	_classic_cover()
-
-
-func _is_connected() -> bool:
-	var seen := {PLAYER_SPAWNS[0]: true}
-	var queue: Array[Vector2i] = [PLAYER_SPAWNS[0]]
-	while not queue.is_empty():
-		var cur: Vector2i = queue.pop_front()
-		for d in DIRS:
-			var n: Vector2i = cur + d
-			if seen.has(n) or not in_bounds(n) or cover.has(n):
-				continue
-			seen[n] = true
-			queue.append(n)
-	return seen.size() == W * H - cover.size()
-
-
 ## Carga un modelo .glb y lo instancia; devuelve null si no existe (se usa el respaldo).
 func _load_model(file: String) -> Node3D:
 	var path := MODEL_DIR + file
@@ -797,7 +1031,7 @@ func _spawn_node(u: Unit) -> void:
 	n.add_child(lb)
 	n.position = _tile_to_world(u.pos)
 	# El frente del modelo es -Z: el jugador mira al este y el enemigo al oeste.
-	n.rotation_degrees.y = -90.0 if u.team == 0 else 90.0
+	n.rotation_degrees.y = player_yaw if u.team == 0 else enemy_yaw
 	add_child(n)
 	u.node = n
 	u.label = lb
@@ -869,8 +1103,29 @@ func _build_fallback_body(u: Unit, n: Node3D) -> void:
 	n.add_child(_box(Vector3(0.1, 0.1, gun_len), Vector3(0.25, 0.9, -gun_len / 2.0 - 0.15), Color(0.1, 0.1, 0.1)))
 
 
+## Fondo con relieve y borde para los cuatro estados del botón (si no, casi no se ve sobre el mapa).
+func _style_button(b: Button) -> void:
+	var fills := {"normal": Color(0.13, 0.15, 0.20, 0.93), "hover": Color(0.20, 0.28, 0.40, 0.97),
+		"pressed": Color(0.27, 0.38, 0.55, 1.0), "disabled": Color(0.10, 0.11, 0.13, 0.78)}
+	for st in fills:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = fills[st]
+		sb.set_corner_radius_all(6)
+		sb.set_border_width_all(1)
+		sb.border_color = Color(0.42, 0.58, 0.80, 0.22 if st == "disabled" else 0.60)
+		sb.set_content_margin_all(8)
+		b.add_theme_stylebox_override(st, sb)
+	var focus := StyleBoxFlat.new()
+	focus.bg_color = Color(0, 0, 0, 0)
+	focus.set_corner_radius_all(6)
+	focus.set_border_width_all(2)
+	focus.border_color = Color(0.85, 0.92, 1.0, 0.95)
+	b.add_theme_stylebox_override("focus", focus)
+
+
 func _make_button(text: String, w: float = 200.0) -> Button:
 	var b := Button.new()
+	_style_button(b)
 	b.text = text
 	b.custom_minimum_size = Vector2(w, 40)
 	b.focus_mode = Control.FOCUS_NONE
@@ -906,21 +1161,53 @@ func _build_hud() -> void:
 	btn_end.pressed.connect(_on_end_pressed)
 	bar.add_child(btn_end)
 	var help := Label.new()
-	help.text = "Clic der. / Tab: rueda de acciones | Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: cancelar | Q/E: rotar | Rueda: zoom | F11: pantalla completa | R: menú"
+	help.text = "Clic der. / Tab: rueda de acciones | Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: menú | Q/E: rotar | Rueda: zoom | F11: pantalla completa | R: reiniciar"
 	help.add_theme_font_size_override("font_size", 13)
 	help.add_theme_color_override("font_color", Color(0.88, 0.88, 0.88))
 	help.add_theme_constant_override("outline_size", 5)
 	help.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	bottom.add_child(help)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	btn_menu = _make_button("Menú  [ESC]", 140)
+	btn_menu.pressed.connect(func() -> void: _open_pause())
+	hud_layer.add_child(btn_menu)
+	btn_menu.anchor_left = 1.0
+	btn_menu.anchor_right = 1.0
+	btn_menu.offset_left = -152.0
+	btn_menu.offset_right = -12.0
+	btn_menu.offset_top = 12.0
+	btn_menu.offset_bottom = 54.0
+	btn_menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
 
-func _build_menu() -> void:
+## Capa del menú de escuadra; su contenido se reconstruye cada vez (según la misión elegida).
+func _init_menu_layer() -> void:
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
+	menu_layer.visible = false
 	add_child(menu_layer)
+
+
+## m = misión que pide elegir escuadra; {} = escaramuza libre (3 soldados, mapa aleatorio).
+func _show_squad_menu(m: Dictionary) -> void:
+	squad_mission = m
+	var skirmish := m.is_empty()
+	var n: int = SQUAD_SIZE if skirmish else int(m["tam"])
+	while squad_choice.size() < n:
+		squad_choice.append(squad_choice.size() % CLASS_ORDER.size())
+	while weapon_choice.size() < n:
+		weapon_choice.append(0)
+	_build_squad_menu(n, skirmish)
+	mission_layer.visible = false
+	menu_layer.visible = true
+
+
+func _build_squad_menu(n: int, skirmish: bool) -> void:
+	for c in menu_layer.get_children():
+		c.queue_free()
+	menu_descs.clear()
 	var bg := ColorRect.new()
-	bg.color = Color(0, 0, 0, 0.88)
+	bg.color = Color(0, 0, 0, 0.9)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu_layer.add_child(bg)
 	var center := CenterContainer.new()
@@ -931,14 +1218,19 @@ func _build_menu() -> void:
 	vb.add_theme_constant_override("separation", 14)
 	center.add_child(vb)
 	var title := Label.new()
-	title.text = "ELIGE TU ESCUADRA"
+	title.text = "ESCARAMUZA LIBRE" if skirmish else str(squad_mission["nombre"]).to_upper()
 	title.add_theme_font_size_override("font_size", 34)
 	vb.add_child(title)
 	var sub := Label.new()
-	sub.text = "Elige la clase y el arma de cada uno de tus %d soldados (puedes repetir)." % SQUAD_SIZE
+	if skirmish:
+		sub.text = "Elige la clase y el arma de cada uno de tus %d soldados (puedes repetir)." % n
+	else:
+		var dn: String = DIFFICULTY[int(squad_mission["dificultad"])]["name"]
+		sub.text = "%s · tablero %d×%d · dificultad %s · %d enemigos.  Elige la clase y el arma de tus %d soldados." % [
+			squad_mission["escenario"], squad_mission["w"], squad_mission["h"], dn, (squad_mission["enemigos"] as Array).size(), n]
 	sub.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 	vb.add_child(sub)
-	for i in SQUAD_SIZE:
+	for i in n:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 14)
 		vb.add_child(row)
@@ -963,53 +1255,54 @@ func _build_menu() -> void:
 		var desc := Label.new()
 		desc.custom_minimum_size = Vector2(700, 0)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 15)
+		desc.add_theme_font_size_override("font_size", 15 if n <= 4 else 13)
 		row.add_child(desc)
 		menu_descs.append(desc)
 		_update_menu_desc(i)
-	var map_row := HBoxContainer.new()
-	map_row.add_theme_constant_override("separation", 14)
-	vb.add_child(map_row)
-	var map_lbl := Label.new()
-	map_lbl.text = "Obstáculos del mapa:"
-	map_lbl.add_theme_font_size_override("font_size", 18)
-	map_row.add_child(map_lbl)
-	var db := OptionButton.new()
-	db.custom_minimum_size = Vector2(190, 44)
-	db.add_theme_font_size_override("font_size", 18)
-	for dn in DENSITY_NAMES:
-		db.add_item(dn)
-	db.selected = density_choice
-	db.item_selected.connect(func(idx: int) -> void: density_choice = idx)
-	db.tooltip_text = "Los obstáculos aleatorios cambian en cada misión."
-	map_row.add_child(db)
-	var map_hint := Label.new()
-	map_hint.text = "(aleatorios: se generan de nuevo en cada misión)"
-	map_hint.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	map_row.add_child(map_hint)
-	var diff_row := HBoxContainer.new()
-	diff_row.add_theme_constant_override("separation", 14)
-	vb.add_child(diff_row)
-	var diff_lbl := Label.new()
-	diff_lbl.text = "Dificultad:"
-	diff_lbl.add_theme_font_size_override("font_size", 18)
-	diff_row.add_child(diff_lbl)
-	var dfb := OptionButton.new()
-	dfb.custom_minimum_size = Vector2(190, 44)
-	dfb.add_theme_font_size_override("font_size", 18)
-	for d in DIFFICULTY:
-		dfb.add_item(d["name"])
-	dfb.selected = difficulty_choice
-	diff_row.add_child(dfb)
-	var diff_desc := Label.new()
-	diff_desc.custom_minimum_size = Vector2(700, 0)
-	diff_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	diff_desc.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
-	diff_desc.text = DIFFICULTY[difficulty_choice]["desc"]
-	diff_row.add_child(diff_desc)
-	dfb.item_selected.connect(func(idx: int) -> void:
-		difficulty_choice = idx
-		diff_desc.text = DIFFICULTY[idx]["desc"])
+	if skirmish:
+		var map_row := HBoxContainer.new()
+		map_row.add_theme_constant_override("separation", 14)
+		vb.add_child(map_row)
+		var map_lbl := Label.new()
+		map_lbl.text = "Obstáculos del mapa:"
+		map_lbl.add_theme_font_size_override("font_size", 18)
+		map_row.add_child(map_lbl)
+		var db := OptionButton.new()
+		db.custom_minimum_size = Vector2(190, 44)
+		db.add_theme_font_size_override("font_size", 18)
+		for dn2 in DENSITY_NAMES:
+			db.add_item(dn2)
+		db.selected = density_choice
+		db.item_selected.connect(func(idx: int) -> void: density_choice = idx)
+		db.tooltip_text = "Los obstáculos aleatorios cambian en cada misión."
+		map_row.add_child(db)
+		var map_hint := Label.new()
+		map_hint.text = "(aleatorios: se generan de nuevo en cada misión)"
+		map_hint.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+		map_row.add_child(map_hint)
+		var diff_row := HBoxContainer.new()
+		diff_row.add_theme_constant_override("separation", 14)
+		vb.add_child(diff_row)
+		var diff_lbl := Label.new()
+		diff_lbl.text = "Dificultad:"
+		diff_lbl.add_theme_font_size_override("font_size", 18)
+		diff_row.add_child(diff_lbl)
+		var dfb := OptionButton.new()
+		dfb.custom_minimum_size = Vector2(190, 44)
+		dfb.add_theme_font_size_override("font_size", 18)
+		for d in DIFFICULTY:
+			dfb.add_item(d["name"])
+		dfb.selected = difficulty_choice
+		diff_row.add_child(dfb)
+		var diff_desc := Label.new()
+		diff_desc.custom_minimum_size = Vector2(700, 0)
+		diff_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		diff_desc.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
+		diff_desc.text = DIFFICULTY[difficulty_choice]["desc"]
+		diff_row.add_child(diff_desc)
+		dfb.item_selected.connect(func(idx: int) -> void:
+			difficulty_choice = idx
+			diff_desc.text = DIFFICULTY[idx]["desc"])
 	var q_row := HBoxContainer.new()
 	q_row.add_theme_constant_override("separation", 14)
 	vb.add_child(q_row)
@@ -1035,11 +1328,16 @@ func _build_menu() -> void:
 		q_desc.text = QUALITY_DESC[idx]
 		_apply_quality()
 		_save_settings())
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 14)
+	brow.add_child(_make_button("Atrás", 140))
+	(brow.get_child(0) as Button).pressed.connect(_show_missions)
 	var start := _make_button("COMENZAR MISIÓN", 260)
 	start.add_theme_font_size_override("font_size", 22)
 	start.custom_minimum_size = Vector2(260, 56)
-	start.pressed.connect(_start_mission)
-	vb.add_child(start)
+	start.pressed.connect(_on_squad_start)
+	brow.add_child(start)
+	vb.add_child(brow)
 
 
 func _on_class_picked(index: int, slot: int) -> void:
@@ -1063,6 +1361,483 @@ func _update_menu_desc(slot: int) -> void:
 		st["hp"], st["aim"], st["dmg"], st["rng"], st["move"], wn, w["desc"], s["name"], s["desc"]]
 
 
+func _on_squad_start() -> void:
+	if squad_mission.is_empty():
+		current_mission = {}  # escaramuza: se arma con las elecciones de este menú
+		_start_mission(false)
+		return
+	var m := squad_mission.duplicate(true)
+	var squad: Array = []
+	var counts := {}
+	for i in int(m["tam"]):
+		var cn: String = CLASS_ORDER[squad_choice[i]]
+		counts[cn] = counts.get(cn, 0) + 1
+		var base: String = CLS[cn]["base"]
+		squad.append({"nombre": base if counts[cn] == 1 else "%s %d" % [base, counts[cn]], "cls": cn, "weapon": WEAPON_ORDER[weapon_choice[i]]})
+	m["cuadrilla"] = squad
+	current_mission = m
+	_start_mission(false)
+
+
+# ---------- Misiones (archivos JSON) ----------
+# Cada misión es un .json en res://missions (incluidas con el juego) o en user://missions (las tuyas).
+# Campos: id, nombreMision, escenario, historia, objetivo, tableroWidth, tableroHeight, dificultad,
+# obstaculos {altos, bajos | clasico}, cuadrilla [{nombre, clase, arma}] (vacía = el jugador elige,
+# con tamanoCuadrilla), enemigos [{clase, arma, cantidad}].
+
+func _fold(s: String) -> String:
+	return s.strip_edges().to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+
+
+## Devuelve la opción de la lista que coincide con 'value' (sin distinguir mayúsculas ni tildes) o "".
+func _match_name(value: Variant, options: Array) -> String:
+	var v := _fold(str(value))
+	for o in options:
+		if _fold(str(o)) == v:
+			return str(o)
+	return ""
+
+
+func _to_int(v: Variant, fallback: int) -> int:
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return int(v)
+	if typeof(v) == TYPE_STRING and (v as String).is_valid_int():
+		return (v as String).to_int()
+	return fallback
+
+
+func _read_json_file(path: String) -> Variant:
+	if FileAccess.file_exists(path):
+		return JSON.parse_string(FileAccess.get_file_as_string(path))
+	if ResourceLoader.exists(path):  # en un juego exportado el .json viene como recurso importado
+		var res := load(path)
+		if res is JSON:
+			return (res as JSON).data
+	return null
+
+
+func _load_missions() -> void:
+	missions.clear()
+	DirAccess.make_dir_recursive_absolute("user://missions")  # para que puedas dejar tus propias misiones
+	for dir_path in MISSION_DIRS:
+		var origin := "incluida" if dir_path.begins_with("res://") else "personalizada"
+		var d := DirAccess.open(dir_path)
+		if d == null:
+			continue
+		var files: Array = []
+		for f in d.get_files():
+			if f.ends_with(".json"):
+				files.append(f)
+		files.sort()
+		for f in files:
+			var path := dir_path.path_join(f)
+			var data: Variant = _read_json_file(path)
+			var text := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+			var mm: Dictionary
+			if typeof(data) != TYPE_DICTIONARY:
+				mm = {"file": f, "nombre": f, "valida": false, "origen": origin, "raw": {},
+					"errores": ["el archivo no es un JSON válido (se esperaba un objeto { ... })"]}
+			else:
+				mm = _normalize_mission(data, f, origin)
+			mm["texto"] = text  # el texto original, para mostrarlo tal cual
+			missions.append(mm)
+
+
+## Valida el JSON y lo convierte al formato interno. Cualquier error deja la misión como inválida,
+## con la lista de problemas a la vista en la pantalla de misiones.
+func _normalize_mission(raw: Dictionary, file: String, origin: String) -> Dictionary:
+	var errs: Array[String] = []
+	var m := {"file": file, "origen": origin, "raw": raw}
+	m["id"] = str(raw.get("id", ""))
+	if m["id"] == "":
+		errs.append("falta 'id' (un GUID único)")
+	m["nombre"] = str(raw.get("nombreMision", ""))
+	if m["nombre"] == "":
+		errs.append("falta 'nombreMision'")
+		m["nombre"] = file
+	var scn := _match_name(raw.get("escenario", "Desierto"), SCENARIOS.keys())
+	if scn == "":
+		errs.append("escenario desconocido '%s' (opciones: %s)" % [raw.get("escenario"), ", ".join(SCENARIOS.keys())])
+		scn = "Desierto"
+	m["escenario"] = scn
+	m["historia"] = str(raw.get("historia", ""))
+	m["objetivo"] = str(raw.get("objetivo", "Elimina a todos los enemigos."))
+	var w := _to_int(raw.get("tableroWidth", 0), 0)
+	var h := _to_int(raw.get("tableroHeight", 0), 0)
+	if w < MIN_BOARD or w > MAX_BOARD:
+		errs.append("'tableroWidth' debe estar entre %d y %d" % [MIN_BOARD, MAX_BOARD])
+	if h < MIN_BOARD or h > MAX_BOARD:
+		errs.append("'tableroHeight' debe estar entre %d y %d" % [MIN_BOARD, MAX_BOARD])
+	m["w"] = clampi(w, MIN_BOARD, MAX_BOARD)
+	m["h"] = clampi(h, MIN_BOARD, MAX_BOARD)
+	# Dificultad: nombre (Fácil, Normal, Difícil) o número 0-2
+	var di := 1
+	var dv: Variant = raw.get("dificultad", "Normal")
+	if typeof(dv) == TYPE_STRING:
+		di = -1
+		for i in DIFFICULTY.size():
+			if _fold(DIFFICULTY[i]["name"]) == _fold(dv):
+				di = i
+		if di < 0:
+			errs.append("'dificultad' debe ser Fácil, Normal o Difícil")
+			di = 1
+	elif typeof(dv) == TYPE_INT or typeof(dv) == TYPE_FLOAT:
+		di = clampi(int(dv), 0, DIFFICULTY.size() - 1)
+	m["dificultad"] = di
+	# Obstáculos
+	var ob: Variant = raw.get("obstaculos", {})
+	if typeof(ob) != TYPE_DICTIONARY:
+		errs.append("'obstaculos' debe ser un objeto { \"altos\": n, \"bajos\": n }")
+		ob = {}
+	m["clasico"] = bool(ob.get("clasico", false))
+	m["altos"] = maxi(0, _to_int(ob.get("altos", 6), 6))
+	m["bajos"] = maxi(0, _to_int(ob.get("bajos", 8), 8))
+	var cap := int(m["w"] * m["h"] * 0.22)
+	if int(m["altos"]) + int(m["bajos"]) > cap:
+		errs.append("demasiados obstáculos para este tablero (máximo %d)" % cap)
+	# Cuadrilla (vacía = el jugador elige) y enemigos
+	var squad := _parse_units(raw.get("cuadrilla", []), "cuadrilla", errs, false)
+	var foes := _parse_units(raw.get("enemigos", []), "enemigos", errs, true)
+	if foes.is_empty() and errs.is_empty():
+		errs.append("'enemigos' está vacío")
+	m["cuadrilla"] = squad
+	m["enemigos"] = foes
+	m["tam"] = clampi(_to_int(raw.get("tamanoCuadrilla", 3), 3), 1, 8)
+	var n_players: int = squad.size() if not squad.is_empty() else int(m["tam"])
+	if n_players > MAX_UNITS or foes.size() > MAX_UNITS:
+		errs.append("máximo %d unidades por bando" % MAX_UNITS)
+	else:
+		# ¿caben las filas de despliegue de los dos bandos con espacio libre en el medio?
+		var horizontal: bool = int(m["w"]) >= int(m["h"])
+		var per_row := maxi(1, ((int(m["h"]) if horizontal else int(m["w"])) - 2) / 2)
+		var rows := ceili(n_players / float(per_row)) + ceili(foes.size() / float(per_row))
+		if rows + 2 * COVER_MARGIN > (int(m["w"]) if horizontal else int(m["h"])):
+			errs.append("hay demasiadas unidades para un tablero tan pequeño")
+	m["errores"] = errs
+	m["valida"] = errs.is_empty()
+	return m
+
+
+## Convierte la lista de unidades del JSON ({clase, arma, cantidad, nombre}) al formato interno.
+func _parse_units(list: Variant, field: String, errs: Array[String], expand: bool) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		errs.append("'%s' debe ser una lista" % field)
+		return out
+	var counts := {}
+	for i in (list as Array).size():
+		var e: Variant = list[i]
+		if typeof(e) != TYPE_DICTIONARY:
+			errs.append("%s[%d] debe ser un objeto { \"clase\": ..., \"arma\": ... }" % [field, i])
+			continue
+		var cls := _match_name(e.get("clase", ""), CLASS_ORDER)
+		if cls == "":
+			errs.append("%s[%d]: clase desconocida '%s' (opciones: %s)" % [field, i, e.get("clase", ""), ", ".join(CLASS_ORDER)])
+			continue
+		var weapon := _match_name(e.get("arma", "Lancer"), WEAPON_ORDER)
+		if weapon == "":
+			errs.append("%s[%d]: arma desconocida '%s' (opciones: %s)" % [field, i, e.get("arma", ""), ", ".join(WEAPON_ORDER)])
+			continue
+		var qty := clampi(_to_int(e.get("cantidad", 1), 1), 1, MAX_UNITS) if expand else 1
+		for k in qty:
+			counts[cls] = counts.get(cls, 0) + 1
+			var base: String = CLS[cls]["base"]
+			var nm := str(e.get("nombre", ""))
+			if nm == "":
+				nm = base if counts[cls] == 1 else "%s %d" % [base, counts[cls]]
+			out.append({"nombre": nm, "cls": cls, "weapon": weapon})
+	return out
+
+
+func _build_mission_screen() -> void:
+	mission_layer = CanvasLayer.new()
+	mission_layer.layer = 10
+	mission_layer.visible = false
+	add_child(mission_layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.9)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mission_layer.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mission_layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	center.add_child(panel)
+	var outer := VBoxContainer.new()
+	outer.custom_minimum_size = Vector2(1100, 0)
+	outer.add_theme_constant_override("separation", 12)
+	panel.add_child(outer)
+	outer.add_child(_plabel("MISIONES", 36))
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 20)
+	outer.add_child(split)
+	# Lista de misiones
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(380, 0)
+	left.add_theme_constant_override("separation", 8)
+	split.add_child(left)
+	mission_list = ItemList.new()
+	mission_list.custom_minimum_size = Vector2(380, 380)
+	mission_list.add_theme_font_size_override("font_size", 16)
+	mission_list.item_selected.connect(_on_mission_selected)
+	mission_list.item_activated.connect(func(_i: int) -> void: _on_start_mission_pressed())
+	left.add_child(mission_list)
+	left.add_child(_pbtn("Escaramuza libre (clásica)", func() -> void: _show_squad_menu({})))
+	left.add_child(_pbtn("Abrir la carpeta de misiones", func() -> void: OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://missions"))))
+	# Detalle
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(680, 0)
+	right.add_theme_constant_override("separation", 8)
+	split.add_child(right)
+	mission_title = _plabel("", 28)
+	right.add_child(mission_title)
+	mission_meta = _plabel("", 14, Color(0.62, 0.72, 0.85))
+	right.add_child(mission_meta)
+	mission_detail = RichTextLabel.new()
+	mission_detail.bbcode_enabled = true
+	mission_detail.custom_minimum_size = Vector2(680, 310)
+	mission_detail.scroll_active = true
+	right.add_child(mission_detail)
+	mission_json = TextEdit.new()
+	mission_json.editable = false
+	mission_json.custom_minimum_size = Vector2(680, 310)
+	mission_json.add_theme_font_size_override("font_size", 13)
+	mission_json.visible = false
+	right.add_child(mission_json)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	mission_json_btn = _pbtn("Ver JSON", _toggle_json, 150)
+	row.add_child(mission_json_btn)
+	mission_start_btn = _pbtn("COMENZAR MISIÓN", _on_start_mission_pressed)
+	mission_start_btn.add_theme_font_size_override("font_size", 22)
+	mission_start_btn.custom_minimum_size = Vector2(300, 52)
+	mission_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(mission_start_btn)
+	right.add_child(row)
+
+
+func _show_missions() -> void:
+	menu_layer.visible = false
+	mission_layer.visible = true
+	_refresh_mission_list()
+
+
+func _refresh_mission_list() -> void:
+	mission_list.clear()
+	for i in missions.size():
+		var m: Dictionary = missions[i]
+		var txt: String
+		if m.get("valida", false):
+			txt = "%d. %s   (%s %d×%d)" % [i + 1, m["nombre"], m["escenario"], m["w"], m["h"]]
+		else:
+			txt = "[!] %s  (inválida)" % m["file"]
+		mission_list.add_item(txt)
+		if not m.get("valida", false):
+			mission_list.set_item_custom_fg_color(i, Color(1.0, 0.55, 0.50))
+	if missions.is_empty():
+		mission_title.text = "Sin misiones"
+		mission_meta.text = ""
+		mission_detail.text = "No se encontró ningún archivo .json en res://missions ni en user://missions."
+		mission_start_btn.disabled = true
+		return
+	if selected_mission < 0 or selected_mission >= missions.size():
+		selected_mission = 0
+	mission_list.select(selected_mission)
+	_on_mission_selected(selected_mission)
+
+
+func _on_mission_selected(idx: int) -> void:
+	selected_mission = idx
+	var m: Dictionary = missions[idx]
+	var valid: bool = m.get("valida", false)
+	mission_title.text = str(m["nombre"])
+	if valid:
+		var dn: String = DIFFICULTY[int(m["dificultad"])]["name"]
+		mission_meta.text = "%s  ·  tablero %d×%d  ·  dificultad %s  ·  misión %s  ·  %s" % [
+			m["escenario"], m["w"], m["h"], dn, m["origen"], m["file"]]
+	else:
+		mission_meta.text = "%s  ·  misión %s" % [m["file"], m["origen"]]
+	mission_detail.text = _mission_details_bbcode(m)
+	var original := str(m.get("texto", ""))
+	mission_json.text = original if original != "" else JSON.stringify(m.get("raw", {}), "  ", false)
+	mission_start_btn.disabled = not valid
+
+
+func _mission_details_bbcode(m: Dictionary) -> String:
+	var out := ""
+	if not m.get("valida", false):
+		out += "[color=#ff8a80][b]Esta misión tiene errores y no se puede jugar:[/b][/color]\n"
+		for e in m.get("errores", []):
+			out += "  • %s\n" % e
+		return out
+	out += str(m["historia"]) + "\n\n"
+	out += "[b]Objetivo:[/b] %s\n\n" % m["objetivo"]
+	var squad: Array = m["cuadrilla"]
+	if squad.is_empty():
+		out += "[b]Tu cuadrilla:[/b] eliges a tus %d soldados antes de empezar.\n" % int(m["tam"])
+	else:
+		out += "[b]Tu cuadrilla (%d):[/b]\n" % squad.size()
+		for e in squad:
+			out += "  • %s — %s · %s\n" % [e["nombre"], e["cls"], e["weapon"]]
+	var counts := {}
+	for e in m["enemigos"]:
+		counts[e["cls"]] = counts.get(e["cls"], 0) + 1
+	out += "\n[b]Enemigos (%d):[/b] " % (m["enemigos"] as Array).size()
+	var parts: Array = []
+	for k in counts:
+		parts.append("%s ×%d" % [k, counts[k]])
+	out += ", ".join(parts) + "\n"
+	if m.get("clasico", false):
+		out += "\n[b]Obstáculos:[/b] mapa clásico\n"
+	else:
+		out += "\n[b]Obstáculos:[/b] %d altos y %d bajos\n" % [m["altos"], m["bajos"]]
+	return out
+
+
+func _toggle_json() -> void:
+	var show_json := not mission_json.visible
+	mission_json.visible = show_json
+	mission_detail.visible = not show_json
+	mission_json_btn.text = "Ver detalles" if show_json else "Ver JSON"
+
+
+func _on_start_mission_pressed() -> void:
+	if selected_mission < 0 or selected_mission >= missions.size():
+		return
+	var m: Dictionary = missions[selected_mission]
+	if not m.get("valida", false):
+		return
+	if (m["cuadrilla"] as Array).is_empty():
+		_show_squad_menu(m)
+	else:
+		current_mission = m.duplicate(true)
+		_start_mission(false)
+
+
+## Escaramuza libre: tablero clásico de 14×9 con la escuadra y las opciones del menú.
+func _skirmish_mission() -> Dictionary:
+	var diff: Dictionary = DIFFICULTY[difficulty_choice]
+	var squad: Array = []
+	var counts := {}
+	for i in SQUAD_SIZE:
+		var cn: String = CLASS_ORDER[squad_choice[i]]
+		counts[cn] = counts.get(cn, 0) + 1
+		var base: String = CLS[cn]["base"]
+		squad.append({"nombre": base if counts[cn] == 1 else "%s %d" % [base, counts[cn]], "cls": cn, "weapon": WEAPON_ORDER[weapon_choice[i]]})
+	var roster: Array = []
+	if stage.has("enemies"):
+		roster = (stage["enemies"] as Array).duplicate(true)
+	else:
+		roster = _random_enemy_roster(diff["count"])
+	var dc: Array = DENSITY_COUNTS[density_choice]
+	return {"id": "escaramuza", "nombre": "Escaramuza libre", "escenario": "Desierto", "historia": "",
+		"objetivo": "Elimina a todos los enemigos.", "w": 14, "h": 9, "dificultad": difficulty_choice,
+		"altos": dc[0], "bajos": dc[1], "clasico": density_choice == 0, "cuadrilla": squad, "enemigos": roster,
+		"tam": SQUAD_SIZE, "origen": "Escaramuza", "valida": true}
+
+
+func _show_menu() -> void:
+	for u in units:
+		u.node.queue_free()
+	units.clear()
+	selected = null
+	skill_mode = false
+	action_mode = ""
+	_close_wheel()
+	end_layer.visible = false
+	in_menu = true
+	hud_layer.visible = false
+	if markers != null:
+		for c in markers.get_children():
+			c.queue_free()
+	_update_laser()
+	_show_missions()
+
+
+func _start_mission(replay: bool = false) -> void:
+	_reset_stats()
+	end_layer.visible = false
+	mission_layer.visible = false
+	menu_layer.visible = false
+	if current_mission.is_empty() or (current_mission.get("origen", "") == "Escaramuza" and not replay):
+		current_mission = _skirmish_mission()
+	var m: Dictionary = current_mission
+	_persist["squad"] = squad_choice.duplicate()
+	_persist["weapons"] = weapon_choice.duplicate()
+	_persist["density"] = density_choice
+	_persist["difficulty"] = difficulty_choice
+	_persist["stage"] = stage
+	_persist["mission"] = m
+	W = int(m["w"])
+	H = int(m["h"])
+	mission_diff = int(m["dificultad"])
+	var diff: Dictionary = DIFFICULTY[mission_diff]
+	ai_level = diff["ai"]
+	var saved: Dictionary = _persist.get("last", {}) if replay else {}
+	var squad: Array = m["cuadrilla"]
+	var roster: Array = []
+	if not saved.is_empty():
+		roster = (saved["roster"] as Array).duplicate(true)  # mismos enemigos
+	else:
+		roster = (m["enemigos"] as Array).duplicate(true)
+	_apply_scenario(m["escenario"])
+	_compute_spawns(squad.size(), roster.size())
+	units.clear()
+	_build_board()
+	if not saved.is_empty():
+		cover = (saved["cover"] as Dictionary).duplicate()  # mismo mapa
+	else:
+		_generate_cover_for(m)
+	_rebuild_cover_meshes()
+	for i in squad.size():
+		var e: Dictionary = squad[i]
+		units.append(_make_unit(e["cls"], e["weapon"], player_spawns[i], e["nombre"]))
+	for i in roster.size():
+		var r: Dictionary = roster[i]
+		units.append(_make_unit(r["cls"], r["weapon"], enemy_spawns[i], "%s %s" % [r["cls"], char(65 + i)], 1, diff["hp"]))
+	last_mission = {"cover": cover.duplicate(), "roster": roster.duplicate(true)}
+	_persist["last"] = last_mission
+	for u in units:
+		_spawn_node(u)
+	selected = null
+	skill_mode = false
+	action_mode = ""
+	player_turn = true
+	busy = false
+	game_over = false
+	in_menu = false
+	if str(m.get("origen", "")) == "Escaramuza":
+		message = "Tu turno. Selecciona una unidad."
+		if stage.has("intro"):
+			message = "%s  %s" % [stage["intro"], message]
+	else:
+		message = "%s — %s" % [m["nombre"], m["objetivo"]]
+	hud_layer.visible = true
+	# Cámara: tablero pequeño completo; tablero grande, sobre tu escuadra
+	cam_max = clampf(maxf(W, H) * 0.9, 30.0, 60.0)
+	pivot.rotation_degrees.y = 0.0
+	if W * H <= 400:
+		pivot.position = Vector3.ZERO
+		cam_dist = 16.0
+	else:
+		var cen := Vector3.ZERO
+		var n_allies := 0
+		for u in units:
+			if u.team == 0:
+				cen += u.node.position
+				n_allies += 1
+		cen /= maxf(1.0, float(n_allies))
+		pivot.position = Vector3(cen.x, 0.0, cen.z)
+		cam_dist = clampf(minf(W, H) * 0.7, 14.0, 24.0)
+	_update_camera()
+	mission_info = {"allies": squad.size(), "enemies": roster.size()}
+	_log("Misión: %s (%d×%d, %s). %d soldados contra %d enemigos, dificultad %s." % [
+		m["nombre"], W, H, m["escenario"], squad.size(), roster.size(), diff["name"]], 2)
+	_log("— Turno 1 —", 2)
+	refresh()
+
+
 func _build_camera() -> void:
 	pivot = Node3D.new()
 	add_child(pivot)
@@ -1075,6 +1850,8 @@ func _build_camera() -> void:
 func _update_camera() -> void:
 	cam.position = Vector3(0, cam_dist * 0.75, cam_dist * 0.65)
 	cam.look_at(pivot.global_position)
+	if sun_light != null:  # las sombras deben cubrir lo que la cámara ve al alejarse
+		sun_light.directional_shadow_max_distance = clampf(cam_dist * 2.4, 34.0, 130.0)
 
 
 func _process(delta: float) -> void:
@@ -1083,70 +1860,15 @@ func _process(delta: float) -> void:
 		yaw += 1.0
 	if Input.is_key_pressed(KEY_E):
 		yaw -= 1.0
-	pivot.rotation_degrees.y += yaw * 90.0 * delta
+	pivot.rotation_degrees.y += yaw * 90.0 * cam_speed * delta / maxf(Engine.time_scale, 0.01)
 	var dir := Vector3(Input.get_axis("ui_left", "ui_right"), 0, Input.get_axis("ui_up", "ui_down"))
 	if dir != Vector3.ZERO:
-		pivot.position += pivot.basis * dir * 8.0 * delta
+		pivot.position += pivot.basis * dir * 8.0 * maxf(1.0, cam_dist / 16.0) * cam_speed * delta / maxf(Engine.time_scale, 0.01)
 		pivot.position.x = clampf(pivot.position.x, -W / 2.0, W / 2.0)
 		pivot.position.z = clampf(pivot.position.z, -H / 2.0, H / 2.0)
 
 
 # ---------- Menú y arranque de misión ----------
-
-func _show_menu() -> void:
-	for u in units:
-		u.node.queue_free()
-	units.clear()
-	selected = null
-	skill_mode = false
-	action_mode = ""
-	_close_wheel()
-	in_menu = true
-	menu_layer.visible = true
-	hud_layer.visible = false
-	for c in markers.get_children():
-		c.queue_free()
-	_update_laser()
-
-
-func _start_mission() -> void:
-	units.clear()
-	_generate_cover(density_choice)
-	_rebuild_cover_meshes()
-	var counts := {}
-	for i in SQUAD_SIZE:
-		var cn: String = CLASS_ORDER[squad_choice[i]]
-		counts[cn] = counts.get(cn, 0) + 1
-		var c: Dictionary = CLS[cn]
-		var nm: String = c["base"] if counts[cn] == 1 else "%s %d" % [c["base"], counts[cn]]
-		units.append(_make_unit(cn, WEAPON_ORDER[weapon_choice[i]], PLAYER_SPAWNS[i], nm))
-	var diff: Dictionary = DIFFICULTY[difficulty_choice]
-	ai_level = diff["ai"]
-	var roster: Array[Dictionary] = []
-	if stage.has("enemies"):
-		roster.assign(stage["enemies"])
-	else:
-		roster = _random_enemy_roster(diff["count"])
-	var letters := ["A", "B", "C", "D", "E"]
-	for i in mini(roster.size(), ENEMY_SPAWNS.size()):
-		var r: Dictionary = roster[i]
-		units.append(_make_unit(r["cls"], r["weapon"], ENEMY_SPAWNS[i], "%s %s" % [r["cls"], letters[i]], 1, diff["hp"]))
-	for u in units:
-		_spawn_node(u)
-	selected = null
-	skill_mode = false
-	action_mode = ""
-	player_turn = true
-	busy = false
-	game_over = false
-	in_menu = false
-	message = "Tu turno. Selecciona una unidad."
-	if stage.has("intro"):
-		message = "%s  %s" % [stage["intro"], message]
-	menu_layer.visible = false
-	hud_layer.visible = true
-	refresh()
-
 
 # ---------- Utilidades de juego ----------
 
@@ -1259,6 +1981,7 @@ func _face(u: Unit, p: Vector2i) -> void:
 func do_move(u: Unit, dest: Vector2i) -> void:
 	var path := find_path(u, dest)
 	u.ap -= 1
+	_log("%s se mueve." % u.uname, u.team)
 	_play(u, "run")
 	for p in path:
 		_face(u, p)
@@ -1272,6 +1995,7 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 			if units.has(u) and units.has(w) and can_shoot(w, u):
 				w.watch = false
 				message = "¡%s dispara en vigilancia!" % w.uname
+				_log(message, w.team)
 				refresh()
 				await _shot(w, u, -10, 0)
 				_check_end()
@@ -1319,29 +2043,36 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 	var chance := hit_chance(att, tgt, aim_bonus)
 	var dmg := att.dmg + dmg_bonus
 	var hit := randi() % 100 < chance
+	var st: Dictionary = stats[att.team]
+	st["shots"] += 1
 	var to := tgt.node.position + Vector3(0, 0.9, 0)
 	if not hit:
 		to += Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.5), randf_range(-0.8, 0.8))
 	# Retroceso del arma, fogonazo en la boca del cañón y proyectil desde ahí.
 	_play(att, "shoot", 0.05)
 	if att.anim != null:
-		await get_tree().create_timer(0.08).timeout
+		await get_tree().create_timer(0.08, false).timeout
 	if not units.has(att):
 		return 0  # murió en vigilancia mientras apuntaba
 	_muzzle_flash(att)
 	await _fly(_muzzle(att), to, 0.08, Color(1.0, 0.85, 0.25), 0.25)
 	if not hit:
 		message = "%s falla a %s (%d%%)." % [att.uname, tgt.uname, chance]
+		_log(message, att.team)
 		_float_text(tgt.node.position + Vector3(0, 2.3, 0), "FALLO", Color.WHITE)
 		return 0
+	st["hits"] += 1
+	st["dmg"] += mini(dmg, maxi(tgt.hp, 0))
 	tgt.hp -= dmg
 	message = "%s acierta a %s (%d%%): -%d HP." % [att.uname, tgt.uname, chance, dmg]
+	_log(message, att.team)
 	_float_text(tgt.node.position + Vector3(0, 2.3, 0), "-%d" % dmg, Color(1, 0.3, 0.3))
 	var punch := create_tween()
 	punch.tween_property(tgt.node, "scale", Vector3(1.2, 1.2, 1.2), 0.07)
 	punch.tween_property(tgt.node, "scale", Vector3.ONE, 0.1)
 	await punch.finished
 	if tgt.hp <= 0:
+		st["kills"] += 1
 		await _kill(tgt)
 		return 2
 	return 1
@@ -1374,6 +2105,7 @@ func do_burst(att: Unit, tgt: Unit) -> void:
 			killed = true
 			break
 	message = "Ráfaga de %s: %d impacto(s)." % [att.uname, hits]
+	_log(message, att.team)
 	if killed:
 		_refund_kill(att, tgt)
 	refresh()
@@ -1401,13 +2133,18 @@ func do_grenade(att: Unit, tile: Vector2i) -> void:
 	var victims := units.filter(func(x: Unit) -> bool: return absi(x.pos.x - tile.x) <= 1 and absi(x.pos.y - tile.y) <= 1)
 	var names: Array[String] = []
 	for v: Unit in victims:
+		if v.team != att.team:
+			stats[att.team]["dmg"] += mini(3, maxi(v.hp, 0))
 		v.hp -= 3
 		names.append(v.uname)
 		_float_text(v.node.position + Vector3(0, 2.3, 0), "-3", Color(1, 0.5, 0.2))
 	for v: Unit in victims:
 		if v.hp <= 0:
+			if v.team != att.team:
+				stats[att.team]["kills"] += 1
 			await _kill(v)
 	message = "%s lanza una granada: %s." % [att.uname, ", ".join(names) if not names.is_empty() else "sin víctimas"]
+	_log(message, att.team)
 	refresh()
 	_check_end()
 
@@ -1419,19 +2156,21 @@ func do_heal(healer: Unit, ally: Unit) -> void:
 	_face(healer, ally.pos)
 	_float_text(ally.node.position + Vector3(0, 2.3, 0), "+%d" % amount, Color(0.4, 1.0, 0.5))
 	message = "%s cura %d HP a %s." % [healer.uname, amount, ally.uname]
-	await get_tree().create_timer(0.4).timeout
+	_log(message, healer.team)
+	await get_tree().create_timer(0.4, false).timeout
 	refresh()
 
 
 func _kill(u: Unit) -> void:
 	units.erase(u)
+	_log("%s eliminado." % u.uname, 1 - u.team)
 	if u == selected:
 		selected = null
 	if u.anim != null and u.anim.has_animation("die"):
 		# Cae con la animación, se queda un momento en el suelo y se hunde sin bloquear el juego.
 		u.label.visible = false
 		u.anim.play("die", 0.05)
-		await get_tree().create_timer(0.9).timeout
+		await get_tree().create_timer(0.9, false).timeout
 		var sink := create_tween()
 		sink.tween_interval(0.6)
 		sink.tween_property(u.node, "position:y", -0.6, 0.5)
@@ -1450,10 +2189,14 @@ func _check_end() -> void:
 	var enemies := units.filter(func(u: Unit) -> bool: return u.team == 1)
 	if enemies.is_empty():
 		game_over = true
-		message = "¡VICTORIA! Pulsa R para volver al menú."
+		message = "¡VICTORIA!"
+		_log("¡VICTORIA!", 2)
+		_schedule_end_screen("VICTORIA", Color(0.45, 1.0, 0.55))
 	elif players.is_empty():
 		game_over = true
-		message = "DERROTA. Pulsa R para volver al menú."
+		message = "DERROTA."
+		_log("DERROTA.", 2)
+		_schedule_end_screen("DERROTA", Color(1.0, 0.40, 0.40))
 
 
 # ---------- Habilidades (control del jugador) ----------
@@ -1492,6 +2235,7 @@ func _do_overwatch() -> void:
 	selected.watch = true
 	skill_mode = false
 	message = "%s queda en vigilancia." % selected.uname
+	_log(message, 0)
 	refresh()
 
 
@@ -1533,6 +2277,7 @@ func _use_skill_on(tile: Vector2i) -> void:
 				await do_heal(selected, clicked)
 	if ok:
 		if selected != null:
+			_log("%s usa %s." % [selected.uname, s["name"]], 0)
 			selected.cd = s["cd"]
 		skill_mode = false
 	else:
@@ -1551,6 +2296,7 @@ func end_player_turn() -> void:
 	skill_mode = false
 	action_mode = ""
 	message = "Turno enemigo..."
+	_log("Turno enemigo.", 2)
 	refresh()
 	for e in units.filter(func(u: Unit) -> bool: return u.team == 1):
 		if game_over:
@@ -1568,6 +2314,8 @@ func end_player_turn() -> void:
 			if u.cd > 0:
 				u.cd -= 1
 	player_turn = true
+	turn_number += 1
+	_log("— Turno %d —" % turn_number, 2)
 	message = "Tu turno."
 	refresh()
 
@@ -1578,24 +2326,29 @@ func _enemy_act(e: Unit) -> void:
 	if e.cd > 0:
 		e.cd -= 1
 	while e.ap > 0 and not game_over and units.has(e):
-		await get_tree().create_timer(0.4).timeout
+		await get_tree().create_timer(0.4, false).timeout
 		var act := _ai_choose(e)
 		match act["type"]:
 			"shoot":
 				if act.has("skill"):
+					_log("%s usa %s." % [e.uname, SKILLS[e.skill]["name"]], 1)
 					e.cd = SKILLS[e.skill]["cd"]
 				await do_shoot(e, act["target"], act["aim"], act["dmg"], act["cost"])
 			"burst":
+				_log("%s usa %s." % [e.uname, SKILLS[e.skill]["name"]], 1)
 				e.cd = SKILLS[e.skill]["cd"]
 				await do_burst(e, act["target"])
 			"grenade":
+				_log("%s usa %s." % [e.uname, SKILLS[e.skill]["name"]], 1)
 				e.cd = SKILLS[e.skill]["cd"]
 				await do_grenade(e, act["tile"])
 			"heal":
+				_log("%s usa %s." % [e.uname, SKILLS[e.skill]["name"]], 1)
 				e.cd = SKILLS[e.skill]["cd"]
 				await do_heal(e, act["target"])
 			"move":
 				if act["dash"]:
+					_log("%s usa %s." % [e.uname, SKILLS[e.skill]["name"]], 1)
 					e.cd = SKILLS[e.skill]["cd"]
 					message = "%s corre." % e.uname
 				else:
@@ -1605,6 +2358,7 @@ func _enemy_act(e: Unit) -> void:
 				e.ap -= 1
 				e.watch = true
 				message = "%s queda en vigilancia." % e.uname
+				_log(message, 1)
 				refresh()
 			_:
 				e.ap = 0
@@ -1844,8 +2598,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
 		match event.keycode:
 			KEY_R:
-				if not busy or game_over:
-					_show_menu()
+				_open_pause("restart")
 			KEY_SPACE:
 				if _can_act():
 					end_player_turn()
@@ -1859,7 +2612,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					_open_wheel()
 			KEY_ESCAPE:
-				_cancel_action()
+				if not _cancel_action():
+					_open_pause()
 	elif event is InputEventMouseMotion:
 		var t := _mouse_tile()
 		if t != hover:
@@ -1871,7 +2625,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				cam_dist = maxf(8.0, cam_dist - 1.0)
 				_update_camera()
 			MOUSE_BUTTON_WHEEL_DOWN:
-				cam_dist = minf(30.0, cam_dist + 1.0)
+				cam_dist = minf(cam_max, cam_dist + 1.0)
 				_update_camera()
 			MOUSE_BUTTON_RIGHT:
 				if busy or not _can_act():
@@ -1925,6 +2679,454 @@ func _click(tile: Vector2i) -> void:
 		action_mode = ""
 	busy = false
 	refresh()
+
+
+# ---------- Registro, estadísticas, menú de pausa y fin de misión ----------
+
+func _log(text: String, side: int = 2) -> void:
+	battle_log.append({"turn": turn_number, "side": side, "text": text})
+
+
+func _reset_stats() -> void:
+	stats = {0: {"shots": 0, "hits": 0, "dmg": 0, "kills": 0}, 1: {"shots": 0, "hits": 0, "dmg": 0, "kills": 0}}
+	battle_log.clear()
+	turn_number = 1
+
+
+func _stats_bbcode() -> String:
+	var me: Dictionary = stats[0]
+	var en: Dictionary = stats[1]
+	var acc := int(round(100.0 * float(me["hits"]) / maxf(1.0, float(me["shots"]))))
+	var allies := units.filter(func(u: Unit) -> bool: return u.team == 0).size()
+	var foes := units.filter(func(u: Unit) -> bool: return u.team == 1).size()
+	var diff_name: String = DIFFICULTY[mission_diff]["name"]
+	var mname: String = str(current_mission.get("nombre", ""))
+	var total_allies: int = mission_info.get("allies", SQUAD_SIZE)
+	var total_foes: int = mission_info.get("enemies", foes)
+	return ("[b]Misión:[/b] %s\n[b]Dificultad:[/b] %s      [b]Turno:[/b] %d\n[b]Tu escuadra:[/b] %d de %d con vida      [b]Enemigos:[/b] %d de %d con vida\n\n"
+		+ "[b]Tus disparos:[/b] %d  (%d impactos, %d%% de acierto)\n[b]Daño causado:[/b] %d      [b]Bajas enemigas:[/b] %d\n"
+		+ "[b]Daño recibido:[/b] %d      [b]Bajas propias:[/b] %d") % [
+		mname, diff_name, turn_number, allies, total_allies, foes, total_foes, me["shots"], me["hits"], acc,
+		me["dmg"], me["kills"], en["dmg"], en["kills"]]
+
+
+func _log_bbcode() -> String:
+	var out := ""
+	for e in battle_log:
+		var side: int = e["side"]
+		if (log_filter == 1 and side != 0) or (log_filter == 2 and side != 1):
+			continue
+		var col := "#8ecbff" if side == 0 else ("#ff9a8a" if side == 1 else "#b0b0b0")
+		out += "[color=#777777]T%d[/color]  [color=%s]%s[/color]\n" % [e["turn"], col, e["text"]]
+	if out == "":
+		out = "[color=#888888](sin eventos para este filtro)[/color]"
+	return out
+
+
+func _refresh_log() -> void:
+	log_view.text = _log_bbcode()
+	log_status.text = ""
+	_scroll_log_bottom.call_deferred()
+
+
+func _scroll_log_bottom() -> void:
+	log_view.scroll_to_line(maxi(0, log_view.get_line_count() - 1))
+
+
+func _set_log_filter(idx: int) -> void:
+	log_filter = idx
+	_refresh_log()
+
+
+func _save_log() -> void:
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var path := "user://registro_%s.txt" % stamp
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		log_status.text = "No se pudo guardar el registro."
+		return
+	f.store_line("Registro de la partida - %s" % stamp)
+	for e in battle_log:
+		var who := "Tú" if e["side"] == 0 else ("Enemigo" if e["side"] == 1 else "Sistema")
+		f.store_line("T%d [%s] %s" % [e["turn"], who, e["text"]])
+	f.close()
+	log_status.text = "Guardado en: " + ProjectSettings.globalize_path(path)
+
+
+func _open_user_folder() -> void:
+	OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://"))
+
+
+# --- construcción de la interfaz
+
+func _panel_style() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.08, 0.10, 0.97)
+	sb.border_color = Color(0.35, 0.50, 0.70, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(26)
+	return sb
+
+
+func _pbtn(text: String, cb: Callable, w: float = 0.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(w, 42)
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 18)
+	_style_button(b)
+	b.pressed.connect(cb)
+	return b
+
+
+func _plabel(text: String, size: int = 16, color: Color = Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+func _page(holder: Control, key: String, title: String) -> VBoxContainer:
+	var pg := VBoxContainer.new()
+	pg.add_theme_constant_override("separation", 10)
+	pg.visible = false
+	var tl := _plabel(title, 32)
+	tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pg.add_child(tl)
+	holder.add_child(pg)
+	pause_pages[key] = pg
+	return pg
+
+
+func _back_button() -> Button:
+	return _pbtn("Volver", func() -> void: _show_pause_page("main"))
+
+
+func _build_pause() -> void:
+	pause_layer = CanvasLayer.new()
+	pause_layer.layer = 20
+	pause_layer.process_mode = Node.PROCESS_MODE_WHEN_PAUSED  # solo responde con el juego en pausa
+	pause_layer.visible = false
+	add_child(pause_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.74)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	center.add_child(panel)
+	var holder := VBoxContainer.new()
+	holder.custom_minimum_size = Vector2(700, 0)
+	panel.add_child(holder)
+
+	# Principal
+	var pg := _page(holder, "main", "PAUSA")
+	pg.add_child(_pbtn("Continuar", _close_pause))
+	pg.add_child(_pbtn("Reiniciar misión", func() -> void: _show_pause_page("restart")))
+	pg.add_child(_pbtn("Registro de la partida", func() -> void: _show_pause_page("log")))
+	pg.add_child(_pbtn("Estado de la misión", func() -> void: _show_pause_page("status")))
+	pg.add_child(_pbtn("Ajustes", func() -> void: _show_pause_page("settings")))
+	pg.add_child(_pbtn("Ayuda y controles", func() -> void: _show_pause_page("help")))
+	pg.add_child(HSeparator.new())
+	pg.add_child(_pbtn("Volver al inicio", func() -> void: _ask("¿Volver a la pantalla de misiones? Se pierde la misión en curso.", _go_home)))
+	pg.add_child(_pbtn("Abandonar misión", func() -> void: _ask("¿Abandonar la misión? Contará como derrota.", _abandon)))
+	pg.add_child(_pbtn("Salir del juego", func() -> void: _ask("¿Cerrar el juego?", _quit_game)))
+
+	# Reiniciar
+	pg = _page(holder, "restart", "REINICIAR MISIÓN")
+	pg.add_child(_plabel("Se pierde el progreso de la misión actual.", 16, Color(0.8, 0.8, 0.85)))
+	pg.add_child(_pbtn("Mismo mapa y mismos enemigos", func() -> void: _restart_mission(true)))
+	pg.add_child(_pbtn("Mapa nuevo", func() -> void: _restart_mission(false)))
+	pg.add_child(_pbtn("Cancelar", func() -> void: _show_pause_page("main")))
+
+	# Confirmación genérica
+	pg = _page(holder, "confirm", "¿ESTÁS SEGURO?")
+	confirm_label = _plabel("", 18)
+	confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	confirm_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pg.add_child(confirm_label)
+	pg.add_child(_pbtn("Sí, continuar", _on_confirm_yes))
+	pg.add_child(_pbtn("No, volver", func() -> void: _show_pause_page("main")))
+
+	# Registro
+	pg = _page(holder, "log", "REGISTRO DE LA PARTIDA")
+	var frow := HBoxContainer.new()
+	frow.alignment = BoxContainer.ALIGNMENT_CENTER
+	frow.add_theme_constant_override("separation", 8)
+	var grp := ButtonGroup.new()
+	var fnames: Array[String] = ["Todo", "Mis acciones", "Enemigo"]
+	for i in 3:
+		var fb := _pbtn(fnames[i], func() -> void: _set_log_filter(i), 150)
+		fb.toggle_mode = true
+		fb.button_group = grp
+		fb.button_pressed = (i == 0)
+		frow.add_child(fb)
+	pg.add_child(frow)
+	log_view = RichTextLabel.new()
+	log_view.bbcode_enabled = true
+	log_view.custom_minimum_size = Vector2(700, 340)
+	log_view.selection_enabled = true
+	log_view.scroll_active = true
+	pg.add_child(log_view)
+	log_status = _plabel("", 13, Color(0.7, 0.9, 0.7))
+	log_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pg.add_child(log_status)
+	var lrow := HBoxContainer.new()
+	lrow.add_theme_constant_override("separation", 8)
+	lrow.add_child(_pbtn("Guardar en archivo", _save_log, 200))
+	lrow.add_child(_pbtn("Abrir carpeta", _open_user_folder, 160))
+	var back := _back_button()
+	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lrow.add_child(back)
+	pg.add_child(lrow)
+
+	# Estado
+	pg = _page(holder, "status", "ESTADO DE LA MISIÓN")
+	status_view = RichTextLabel.new()
+	status_view.bbcode_enabled = true
+	status_view.fit_content = true
+	status_view.custom_minimum_size = Vector2(700, 200)
+	pg.add_child(status_view)
+	pg.add_child(_back_button())
+
+	# Ajustes
+	pg = _page(holder, "settings", "AJUSTES")
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	grid.add_theme_constant_override("v_separation", 12)
+	pg.add_child(grid)
+	var q_desc := _plabel(QUALITY_DESC[quality_choice], 13, Color(0.7, 0.7, 0.75))
+	q_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	q_desc.custom_minimum_size = Vector2(380, 0)
+	grid.add_child(_plabel("Calidad gráfica", 17))
+	var qb := OptionButton.new()
+	for qn in QUALITY_NAMES:
+		qb.add_item(qn)
+	qb.selected = quality_choice
+	qb.item_selected.connect(func(idx: int) -> void:
+		quality_choice = idx
+		q_desc.text = QUALITY_DESC[idx]
+		_apply_quality()
+		_save_settings())
+	grid.add_child(qb)
+	grid.add_child(Control.new())
+	grid.add_child(q_desc)
+	grid.add_child(_plabel("Pantalla completa (F11)", 17))
+	var fs := CheckButton.new()
+	fs.toggled.connect(func(on: bool) -> void:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED))
+	grid.add_child(fs)
+	pg.set_meta("fs_check", fs)
+	grid.add_child(_plabel("Velocidad de las animaciones", 17))
+	var ab := OptionButton.new()
+	for an in ANIM_SPEED_NAMES:
+		ab.add_item(an)
+	ab.selected = anim_speed_choice
+	ab.item_selected.connect(func(idx: int) -> void:
+		anim_speed_choice = idx
+		_apply_settings()
+		_save_settings())
+	grid.add_child(ab)
+	grid.add_child(_plabel("Mostrar la rejilla", 17))
+	var gc := CheckButton.new()
+	gc.button_pressed = show_grid
+	gc.toggled.connect(func(on: bool) -> void:
+		show_grid = on
+		_apply_settings()
+		_save_settings())
+	grid.add_child(gc)
+	grid.add_child(_plabel("Velocidad de la cámara", 17))
+	var cs := HSlider.new()
+	cs.min_value = 0.5
+	cs.max_value = 2.0
+	cs.step = 0.1
+	cs.value = cam_speed
+	cs.custom_minimum_size = Vector2(240, 28)
+	cs.value_changed.connect(func(v: float) -> void:
+		cam_speed = v
+		_save_settings())
+	grid.add_child(cs)
+	pg.add_child(HSeparator.new())
+	pg.add_child(_back_button())
+
+	# Ayuda
+	pg = _page(holder, "help", "AYUDA Y CONTROLES")
+	var help_view := RichTextLabel.new()
+	help_view.bbcode_enabled = true
+	help_view.text = HELP_TEXT
+	help_view.custom_minimum_size = Vector2(700, 420)
+	help_view.scroll_active = true
+	pg.add_child(help_view)
+	pg.add_child(_back_button())
+
+	# ESC en pausa: vuelve a la página principal, o cierra el menú si ya estás en ella
+	var esc := EscCatcher.new()
+	esc.active = func() -> bool: return pause_open
+	esc.pressed.connect(_on_pause_esc)
+	pause_layer.add_child(esc)
+
+
+func _focus_first_button(node: Node) -> void:
+	for c in node.get_children():
+		if c is Button and not (c as Button).disabled:
+			(c as Button).grab_focus()
+			return
+		if c.get_child_count() > 0:
+			_focus_first_button(c)
+
+
+func _show_pause_page(page: String) -> void:
+	for k in pause_pages:
+		pause_pages[k].visible = (k == page)
+	pause_page = page
+	match page:
+		"log":
+			_refresh_log()
+		"status":
+			status_view.text = _stats_bbcode()
+		"settings":
+			var fs := pause_pages["settings"].get_meta("fs_check") as CheckButton
+			fs.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+	_focus_first_button.call_deferred(pause_pages[page])
+
+
+func _open_pause(page: String = "main") -> void:
+	if pause_open or in_menu:
+		return
+	_close_wheel()
+	pause_open = true
+	get_tree().paused = true
+	pause_layer.visible = true
+	_show_pause_page(page)
+
+
+func _close_pause() -> void:
+	if not pause_open:
+		return
+	pause_open = false
+	get_tree().paused = false
+	pause_layer.visible = false
+	refresh()
+
+
+func _on_pause_esc() -> void:
+	if pause_page == "main":
+		_close_pause()
+	else:
+		_show_pause_page("main")
+
+
+func _ask(text: String, on_yes: Callable) -> void:
+	confirm_label.text = text
+	confirm_yes = on_yes
+	_show_pause_page("confirm")
+
+
+func _on_confirm_yes() -> void:
+	if confirm_yes.is_valid():
+		confirm_yes.call()
+
+
+## Reiniciar o volver al inicio recarga la escena: así cualquier animación o turno enemigo en curso
+## se cancela sin dejar nada a medias. Las elecciones se recuerdan en _persist.
+func _reload_game() -> void:
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+func _go_home() -> void:
+	_persist["pending"] = "menu"
+	_reload_game()
+
+
+func _restart_mission(same_map: bool) -> void:
+	_persist["pending"] = "same" if same_map else "new"
+	_reload_game()
+
+
+func _quit_game() -> void:
+	get_tree().quit()
+
+
+func _abandon() -> void:
+	_close_pause()
+	if game_over or in_menu:
+		return
+	game_over = true
+	message = "Misión abandonada."
+	_log("Misión abandonada.", 2)
+	_schedule_end_screen("MISIÓN ABANDONADA", Color(0.80, 0.80, 0.88))
+	refresh()
+
+
+# --- pantalla de fin de misión
+
+func _build_end_screen() -> void:
+	end_layer = CanvasLayer.new()
+	end_layer.layer = 15
+	end_layer.visible = false
+	add_child(end_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.62)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	end_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	end_layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	center.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.custom_minimum_size = Vector2(680, 0)
+	vb.add_theme_constant_override("separation", 14)
+	panel.add_child(vb)
+	end_title = _plabel("", 54)
+	end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(end_title)
+	end_sub = _plabel("", 16, Color(0.75, 0.75, 0.8))
+	end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(end_sub)
+	vb.add_child(HSeparator.new())
+	end_stats = RichTextLabel.new()
+	end_stats.bbcode_enabled = true
+	end_stats.fit_content = true
+	end_stats.custom_minimum_size = Vector2(660, 140)
+	vb.add_child(end_stats)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	var retry := _pbtn("Reintentar", func() -> void: _restart_mission(true), 150)
+	retry.tooltip_text = "Mismo mapa y mismos enemigos"
+	row.add_child(retry)
+	var fresh := _pbtn("Nueva misión", func() -> void: _restart_mission(false), 150)
+	fresh.tooltip_text = "Mapa y enemigos nuevos"
+	row.add_child(fresh)
+	row.add_child(_pbtn("Registro", func() -> void: _open_pause("log"), 130))
+	row.add_child(_pbtn("Menú", _go_home, 110))
+	vb.add_child(row)
+
+
+func _schedule_end_screen(title: String, color: Color) -> void:
+	# Deja ver la última animación antes de mostrar el resumen
+	var tm := get_tree().create_timer(1.2, false)
+	tm.timeout.connect(func() -> void: _show_end_screen(title, color))
+
+
+func _show_end_screen(title: String, color: Color) -> void:
+	if not game_over or in_menu:
+		return
+	_close_wheel()
+	end_title.text = title
+	end_title.add_theme_color_override("font_color", color)
+	end_sub.text = "%s · terminada en el turno %d" % [current_mission.get("nombre", "Misión"), turn_number]
+	end_stats.text = _stats_bbcode()
+	end_layer.visible = true
 
 
 # ---------- Rueda de acciones ----------
@@ -2354,3 +3556,18 @@ func refresh() -> void:
 	hud_info.text = info
 	btn_end.disabled = not _can_act()
 	_update_laser()
+
+
+## Captura la tecla ESC aunque el árbol esté en pausa (el resto del juego no recibe entrada entonces).
+class EscCatcher extends Node:
+	signal pressed
+	var active := Callable()
+
+	func _init() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if active.is_valid() and active.call():
+				pressed.emit()
+				get_viewport().set_input_as_handled()

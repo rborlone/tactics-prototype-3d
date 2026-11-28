@@ -1,0 +1,68 @@
+{
+  "id": "39edb5dd-0200-44c0-8c38-97684f81ab05",
+  "nombreMision": "Noche sin luna",
+  "escenario": "Noche",
+  "historia": "Sin luna y con la niebla baja, apenas distingues las siluetas enemigas. Ellos conocen el terreno; tú tienes disciplina y un buen sanitario. Avanza con cuidado y no te quedes al descubierto.",
+  "objetivo": "Elimina a todos los enemigos antes del amanecer.",
+  "tableroWidth": 28,
+  "tableroHeight": 28,
+  "dificultad": "Difícil",
+  "obstaculos": {
+    "altos": 22,
+    "bajos": 30
+  },
+  "cuadrilla": [
+    {
+      "nombre": "Diaz",
+      "clase": "Soldado",
+      "arma": "Lancer"
+    },
+    {
+      "nombre": "Kait",
+      "clase": "Francotirador",
+      "arma": "Longshot"
+    },
+    {
+      "nombre": "Cole",
+      "clase": "Pesado",
+      "arma": "Escopeta"
+    },
+    {
+      "nombre": "Sam",
+      "clase": "Explorador",
+      "arma": "Pistola"
+    },
+    {
+      "nombre": "Mira",
+      "clase": "Apoyo",
+      "arma": "Hammerburst"
+    }
+  ],
+  "enemigos": [
+    {
+      "clase": "Francotirador",
+      "arma": "Longshot",
+      "cantidad": 2
+    },
+    {
+      "clase": "Pesado",
+      "arma": "Escopeta",
+      "cantidad": 1
+    },
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 2
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 2
+    },
+    {
+      "clase": "Apoyo",
+      "arma": "Hammerburst",
+      "cantidad": 1
+    }
+  ]
+}

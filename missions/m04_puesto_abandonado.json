@@ -1,0 +1,58 @@
+{
+  "id": "02f58d98-dea0-42fe-9c85-21ccc59a29d1",
+  "nombreMision": "Puesto abandonado",
+  "escenario": "Instalación",
+  "historia": "Un viejo puesto de control, oxidado y lleno de contenedores, ha sido tomado por el enemigo. Entre barriles y compresores hay cobertura de sobra, para ti y para ellos.",
+  "objetivo": "Recupera el puesto eliminando a sus ocupantes.",
+  "tableroWidth": 20,
+  "tableroHeight": 20,
+  "dificultad": "Normal",
+  "obstaculos": {
+    "altos": 14,
+    "bajos": 22
+  },
+  "cuadrilla": [
+    {
+      "nombre": "Diaz",
+      "clase": "Soldado",
+      "arma": "Lancer"
+    },
+    {
+      "nombre": "Cole",
+      "clase": "Pesado",
+      "arma": "Hammerburst"
+    },
+    {
+      "nombre": "Mira",
+      "clase": "Apoyo",
+      "arma": "Escopeta"
+    },
+    {
+      "nombre": "Kait",
+      "clase": "Francotirador",
+      "arma": "Longshot"
+    }
+  ],
+  "enemigos": [
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 2
+    },
+    {
+      "clase": "Pesado",
+      "arma": "Escopeta",
+      "cantidad": 1
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 2
+    },
+    {
+      "clase": "Apoyo",
+      "arma": "Hammerburst",
+      "cantidad": 1
+    }
+  ]
+}

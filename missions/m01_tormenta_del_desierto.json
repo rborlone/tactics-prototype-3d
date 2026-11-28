@@ -1,0 +1,68 @@
+{
+  "id": "337d810d-c645-4311-a8a4-da3cb3e26f0c",
+  "nombreMision": "Tormenta del desierto",
+  "escenario": "Desierto",
+  "historia": "Una tormenta de arena cubre el paso de las dunas y las comunicaciones están caídas. Tu cuadrilla debe cruzar un tablero de cincuenta casillas de largo, ocupado por una columna enemiga que avanza al amparo de las rocas. No hay refuerzos: abre paso y sobrevive hasta el final.",
+  "objetivo": "Elimina a toda la columna enemiga.",
+  "tableroWidth": 30,
+  "tableroHeight": 50,
+  "dificultad": "Normal",
+  "obstaculos": {
+    "altos": 26,
+    "bajos": 38
+  },
+  "cuadrilla": [
+    {
+      "nombre": "Diaz",
+      "clase": "Soldado",
+      "arma": "Lancer"
+    },
+    {
+      "nombre": "Kait",
+      "clase": "Francotirador",
+      "arma": "Longshot"
+    },
+    {
+      "nombre": "Cole",
+      "clase": "Pesado",
+      "arma": "Escopeta"
+    },
+    {
+      "nombre": "Sam",
+      "clase": "Explorador",
+      "arma": "Pistola"
+    },
+    {
+      "nombre": "Mira",
+      "clase": "Apoyo",
+      "arma": "Hammerburst"
+    }
+  ],
+  "enemigos": [
+    {
+      "clase": "Pesado",
+      "arma": "Escopeta",
+      "cantidad": 2
+    },
+    {
+      "clase": "Soldado",
+      "arma": "Lancer",
+      "cantidad": 3
+    },
+    {
+      "clase": "Francotirador",
+      "arma": "Longshot",
+      "cantidad": 1
+    },
+    {
+      "clase": "Explorador",
+      "arma": "Pistola",
+      "cantidad": 2
+    },
+    {
+      "clase": "Apoyo",
+      "arma": "Hammerburst",
+      "cantidad": 1
+    }
+  ]
+}
