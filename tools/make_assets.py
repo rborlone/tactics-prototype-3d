@@ -32,6 +32,13 @@ CLASS_COLORS = {
     "apoyo": (0.85, 0.45, 0.95),
 }
 FPS = 30
+ENEMY_BASE = (0.90, 0.20, 0.20)
+ENEMY_VISOR = (1.0, 0.15, 0.10)
+
+
+def enemy_armor(cls):
+    c = CLASS_COLORS[cls]
+    return tuple(ENEMY_BASE[i] * 0.82 + c[i] * 0.18 for i in range(3))
 
 
 # ---------------------------------------------------------------- utilidades
@@ -101,6 +108,15 @@ def cylinder_y(name, center, radius, length, mat, group=None, segments=8):
     return new_part(name, bm, mat, group)
 
 
+def cylinder_z(name, center, radius, length, mat, group=None, segments=6):
+    """Cilindro vertical (eje Z)."""
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=segments, radius1=radius,
+                          radius2=radius, depth=length)
+    bmesh.ops.translate(bm, vec=Vector(center), verts=bm.verts)
+    return new_part(name, bm, mat, group)
+
+
 def join(objs, name):
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
@@ -148,11 +164,11 @@ def build_armature():
     return rig
 
 
-def build_soldier_mesh(armor_rgb):
+def build_soldier_mesh(armor_rgb, cls="soldado", enemy=False, visor_rgb=(0.2, 0.9, 1.0)):
     armor = make_material("Armor", armor_rgb, rough=0.55, metal=0.2)
     dark = make_material("Dark", (0.10, 0.10, 0.12), rough=0.8)
     cloth = make_material("Cloth", tuple(c * 0.45 for c in armor_rgb), rough=0.9)
-    visor = make_material("Visor", (0.05, 0.05, 0.08), rough=0.2, emit=(0.2, 0.9, 1.0))
+    visor = make_material("Visor", (0.05, 0.05, 0.08), rough=0.2, emit=visor_rgb)
     wood = make_material("Wood", (0.35, 0.22, 0.12), rough=0.9)
     metal = make_material("Metal", (0.30, 0.30, 0.34), rough=0.4, metal=0.8)
 
@@ -186,6 +202,33 @@ def build_soldier_mesh(armor_rgb):
     parts.append(box("pump", (0, 0.52, 0.875), (0.085, 0.12, 0.06), wood, "gun"))
     parts.append(cylinder_y("barrel", (0, 0.66, 0.91), 0.028, 0.34, metal, "gun"))
     parts.append(cylinder_y("muzzle", (0, 0.84, 0.91), 0.034, 0.04, dark, "gun"))
+    white = make_material("White", (0.92, 0.92, 0.95), rough=0.6)
+    red = make_material("Red", (0.85, 0.12, 0.12), rough=0.6)
+    olive = make_material("Olive", (0.30, 0.38, 0.22), rough=0.85)
+    if cls == "soldado":
+        parts.append(sphere("grenade_a", (0.17, 0.05, 0.71), 0.04, olive, "spine"))
+        parts.append(sphere("grenade_b", (0.17, -0.03, 0.71), 0.04, olive, "spine"))
+    elif cls == "pesado":
+        for s, x in (("L", 0.25), ("R", -0.25)):
+            parts.append(box("bigpad" + s, (x, 0, 1.06), (0.20, 0.26, 0.12), armor, "spine"))
+        parts.append(box("plate", (0, 0.08, 0.90), (0.42, 0.08, 0.30), armor, "spine"))
+        parts.append(box("helmplate", (0, 0.07, 1.32), (0.18, 0.14, 0.05), armor, "head"))
+    elif cls == "francotirador":
+        parts.append(box("scope", (0, 0.40, 0.985), (0.045, 0.16, 0.045), dark, "gun"))
+        parts.append(box("scopelens", (0, 0.485, 0.985), (0.05, 0.02, 0.05), visor, "gun"))
+        parts.append(box("hood", (0, -0.07, 1.25), (0.23, 0.12, 0.13), cloth, "head"))
+    elif cls == "explorador":
+        parts.append(cylinder_z("antenna", (-0.08, -0.20, 1.18), 0.012, 0.42, dark, "spine"))
+        parts.append(sphere("antenna_tip", (-0.08, -0.20, 1.40), 0.03, visor, "spine"))
+        parts.append(box("goggles", (0, 0.10, 1.24), (0.21, 0.04, 0.07), visor, "head"))
+    elif cls == "apoyo":
+        parts.append(box("cross_bg", (0, -0.228, 0.93), (0.19, 0.012, 0.19), white, "spine"))
+        parts.append(box("cross_h", (0, -0.235, 0.93), (0.13, 0.012, 0.04), red, "spine"))
+        parts.append(box("cross_v", (0, -0.235, 0.93), (0.04, 0.012, 0.13), red, "spine"))
+    if enemy:
+        parts.append(box("crest", (0, 0.0, 1.37), (0.04, 0.22, 0.10), dark, "head"))
+        for s, x in (("L", 0.27), ("R", -0.27)):
+            parts.append(box("spike" + s, (x, 0, 1.12), (0.04, 0.04, 0.13), dark, "spine", taper=(0.3, 0.3)))
     return join(parts, "Soldier")
 
 
@@ -296,8 +339,8 @@ def build_animations(rig):
     rig.animation_data.action = bpy.data.actions["idle"]
 
 
-def build_soldier(armor_rgb, with_anims=True):
-    mesh = build_soldier_mesh(armor_rgb)
+def build_soldier(armor_rgb, with_anims=True, cls="soldado", enemy=False, visor_rgb=(0.2, 0.9, 1.0)):
+    mesh = build_soldier_mesh(armor_rgb, cls, enemy, visor_rgb)
     rig = build_armature()
     mesh.parent = rig
     mod = mesh.modifiers.new("Armature", "ARMATURE")
@@ -395,9 +438,13 @@ def main():
     # 1) Un soldado por clase (misma malla, distinto color de armadura)
     for cls, rgb in CLASS_COLORS.items():
         reset_scene()
-        build_soldier(rgb)
+        build_soldier(rgb, cls=cls)
         export_glb(os.path.join(OUT_DIR, "soldier_%s.glb" % cls))
         print("OK soldier_%s.glb" % cls)
+        reset_scene()
+        build_soldier(enemy_armor(cls), cls=cls, enemy=True, visor_rgb=ENEMY_VISOR)
+        export_glb(os.path.join(OUT_DIR, "enemy_%s.glb" % cls))
+        print("OK enemy_%s.glb" % cls)
 
     # 2) Coberturas
     reset_scene()
@@ -420,6 +467,23 @@ def main():
             setup_preview(500, 600)
             render_to(os.path.join(PREVIEW_DIR, "pose_%s_%02d.png" % (action, frame)),
                       (2.3, 2.0, 1.2), (0, 0.1, 0.65), lens=50)
+        reset_scene()
+        foes = []
+        for i, (cls, rgb) in enumerate(CLASS_COLORS.items()):
+            ally = build_soldier(rgb, with_anims=False, cls=cls)
+            ally.location = (i * 0.9 - 1.8, 0.0, 0.0)
+            foe = build_soldier(enemy_armor(cls), with_anims=False, cls=cls, enemy=True, visor_rgb=ENEMY_VISOR)
+            foe.location = (i * 0.9 - 1.8, 1.6, 0.0)
+            foe.rotation_euler = (0, 0, math.pi)
+            foes.append(foe)
+        setup_preview(1500, 760)
+        render_to(os.path.join(PREVIEW_DIR, "clases.png"), (0.0, -6.2, 3.6), (0, 0.8, 0.6), lens=42)
+        # Vista frontal de los aliados (cámara delante, mirando hacia -Y)
+        for foe in foes:
+            foe.hide_render = True
+            for child in foe.children:
+                child.hide_render = True
+        render_to(os.path.join(PREVIEW_DIR, "clases_frente.png"), (0.0, 5.2, 1.8), (0, 0.0, 0.65), lens=40)
         reset_scene()
         build_soldier(CLASS_COLORS["soldado"], with_anims=False)
         build_cover_full((-1.4, 0.0, 0.0))

@@ -83,6 +83,14 @@ const SKILLS := {
 		"desc": "Cura 3 HP a un aliado herido a 4 casillas o menos (o a sí mismo). Enfriamiento 2.",
 		"hint": "Elige un aliado herido."},
 }
+# Modelos 3D (generados con tools/make_assets.py). Si falta alguno, se usan formas simples.
+const MODEL_DIR := "res://assets/models/"
+const LOOPING_ANIMS: Array[String] = ["idle", "run"]
+const CLASS_SCALE := {
+	"Pesado": Vector3(1.12, 1.0, 1.12),
+	"Francotirador": Vector3(0.95, 1.05, 0.95),
+	"Explorador": Vector3(0.95, 0.98, 0.95),
+}
 const GRENADE_RANGE := 6
 const DASH_RANGE := 10
 const HEAL_RANGE := 4
@@ -105,6 +113,9 @@ class Unit:
 	var watch: bool = false
 	var node: Node3D
 	var label: Label3D
+	var model: Node3D  # modelo 3D importado (null si se usan las formas de respaldo)
+	var anim: AnimationPlayer
+	var muzzle_node: Node3D
 
 	func _init(n: String, c: String, t: int, p: Vector2i, h: int, a: int, d: int, r: int) -> void:
 		uname = n
@@ -275,15 +286,64 @@ func _is_connected() -> bool:
 	return seen.size() == W * H - cover.size()
 
 
+## Carga un modelo .glb y lo instancia; devuelve null si no existe (se usa el respaldo).
+func _load_model(file: String) -> Node3D:
+	var path := MODEL_DIR + file
+	if not ResourceLoader.exists(path):
+		return null
+	var res := load(path)
+	if res is PackedScene:
+		return res.instantiate() as Node3D
+	return null
+
+
+func _find_node_of_type(root_node: Node, type_name: String) -> Node:
+	if root_node.get_class() == type_name:
+		return root_node
+	for c in root_node.get_children():
+		var found := _find_node_of_type(c, type_name)
+		if found != null:
+			return found
+	return null
+
+
 func _rebuild_cover_meshes() -> void:
 	for c in cover_root.get_children():
 		c.queue_free()
 	for p: Vector2i in cover:
 		var base := _tile_to_world(p)
-		if cover[p] == 2:
+		var model := _load_model("cover_full.glb" if cover[p] == 2 else "cover_half.glb")
+		if model != null:
+			model.position = base
+			model.rotation_degrees.y = randi_range(0, 3) * 90.0  # variedad visual
+			cover_root.add_child(model)
+		elif cover[p] == 2:
 			cover_root.add_child(_box(Vector3(0.9, 1.8, 0.9), base + Vector3(0, 0.9, 0), Color(0.45, 0.46, 0.52)))
 		else:
 			cover_root.add_child(_box(Vector3(0.9, 0.7, 0.9), base + Vector3(0, 0.35, 0), Color(0.55, 0.4, 0.25)))
+
+
+## Reproduce una animación del modelo si la unidad tiene (no hace nada con las formas de respaldo).
+func _play(u: Unit, anim_name: String, blend: float = 0.12) -> void:
+	if u.anim == null or not is_instance_valid(u.anim) or not u.anim.has_animation(anim_name):
+		return
+	u.anim.play(anim_name, blend)
+	if anim_name == "shoot" and u.anim.has_animation("idle"):
+		u.anim.queue("idle")
+
+
+func _muzzle_flash(u: Unit) -> void:
+	var flash := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.32
+	flash.mesh = sm
+	flash.material_override = _glow_mat(Color(1.0, 0.8, 0.3), 0.85)
+	flash.position = _muzzle(u)
+	add_child(flash)
+	var tw := create_tween()
+	tw.tween_property(flash, "scale", Vector3(0.2, 0.2, 0.2), 0.09)
+	tw.tween_callback(flash.queue_free)
 
 
 ## Estadísticas finales de una clase con un arma equipada.
@@ -326,6 +386,47 @@ func _random_enemy_roster(count: int) -> Array[Dictionary]:
 
 func _spawn_node(u: Unit) -> void:
 	var n := Node3D.new()
+	var model := _load_model(("soldier_" if u.team == 0 else "enemy_") + u.cls.to_lower() + ".glb")
+	if model != null:
+		_attach_model(u, n, model)
+	else:
+		_build_fallback_body(u, n)
+	var lb := Label3D.new()
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.no_depth_test = true
+	lb.pixel_size = 0.005
+	lb.font_size = 48
+	lb.outline_size = 12
+	lb.position = Vector3(0, 2.0, 0)
+	n.add_child(lb)
+	n.position = _tile_to_world(u.pos)
+	# El frente del modelo es -Z: el jugador mira al este y el enemigo al oeste.
+	n.rotation_degrees.y = -90.0 if u.team == 0 else 90.0
+	add_child(n)
+	u.node = n
+	u.label = lb
+
+
+func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
+	if CLASS_SCALE.has(u.cls):
+		model.scale = CLASS_SCALE[u.cls]
+	n.add_child(model)
+	u.model = model
+	u.muzzle_node = model.find_child("Muzzle", true, false) as Node3D
+	var ap := _find_node_of_type(model, "AnimationPlayer") as AnimationPlayer
+	if ap == null:
+		return
+	u.anim = ap
+	for an in LOOPING_ANIMS:
+		if ap.has_animation(an):
+			ap.get_animation(an).loop_mode = Animation.LOOP_LINEAR
+	if ap.has_animation("idle"):
+		ap.play("idle")
+		ap.seek(randf() * ap.current_animation_length, true)  # que no respiren todos a la vez
+
+
+## Formas simples usadas cuando no hay modelo 3D.
+func _build_fallback_body(u: Unit, n: Node3D) -> void:
 	var body := MeshInstance3D.new()
 	var gun_len := 0.45
 	if u.team == 0:
@@ -360,20 +461,6 @@ func _spawn_node(u: Unit) -> void:
 	n.add_child(body)
 	# Arma (apunta hacia -Z, que es el frente tras look_at)
 	n.add_child(_box(Vector3(0.1, 0.1, gun_len), Vector3(0.25, 0.9, -gun_len / 2.0 - 0.15), Color(0.1, 0.1, 0.1)))
-	var lb := Label3D.new()
-	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lb.no_depth_test = true
-	lb.pixel_size = 0.005
-	lb.font_size = 48
-	lb.outline_size = 12
-	lb.position = Vector3(0, 2.0, 0)
-	n.add_child(lb)
-	n.position = _tile_to_world(u.pos)
-	if u.team == 1:
-		n.rotation_degrees.y = 90  # los enemigos miran hacia el jugador (oeste)
-	add_child(n)
-	u.node = n
-	u.label = lb
 
 
 func _make_button(text: String, w: float = 200.0) -> Button:
@@ -736,6 +823,7 @@ func _face(u: Unit, p: Vector2i) -> void:
 func do_move(u: Unit, dest: Vector2i) -> void:
 	var path := find_path(u, dest)
 	u.ap -= 1
+	_play(u, "run")
 	for p in path:
 		_face(u, p)
 		var tw := create_tween()
@@ -753,6 +841,7 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 				_check_end()
 		if not units.has(u):
 			return
+	_play(u, "idle")
 	refresh()
 
 
@@ -794,11 +883,17 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 	var chance := hit_chance(att, tgt, aim_bonus)
 	var dmg := att.dmg + dmg_bonus
 	var hit := randi() % 100 < chance
-	var from := att.node.position + Vector3(0, 0.95, 0)
 	var to := tgt.node.position + Vector3(0, 0.9, 0)
 	if not hit:
 		to += Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.5), randf_range(-0.8, 0.8))
-	await _fly(from, to, 0.08, Color(1.0, 0.85, 0.25), 0.25)
+	# Retroceso del arma, fogonazo en la boca del cañón y proyectil desde ahí.
+	_play(att, "shoot", 0.05)
+	if att.anim != null:
+		await get_tree().create_timer(0.08).timeout
+	if not units.has(att):
+		return 0  # murió en vigilancia mientras apuntaba
+	_muzzle_flash(att)
+	await _fly(_muzzle(att), to, 0.08, Color(1.0, 0.85, 0.25), 0.25)
 	if not hit:
 		message = "%s falla a %s (%d%%)." % [att.uname, tgt.uname, chance]
 		_float_text(tgt.node.position + Vector3(0, 2.3, 0), "FALLO", Color.WHITE)
@@ -896,6 +991,16 @@ func _kill(u: Unit) -> void:
 	units.erase(u)
 	if u == selected:
 		selected = null
+	if u.anim != null and u.anim.has_animation("die"):
+		# Cae con la animación, se queda un momento en el suelo y se hunde sin bloquear el juego.
+		u.label.visible = false
+		u.anim.play("die", 0.05)
+		await get_tree().create_timer(0.9).timeout
+		var sink := create_tween()
+		sink.tween_interval(0.6)
+		sink.tween_property(u.node, "position:y", -0.6, 0.5)
+		sink.tween_callback(u.node.queue_free)
+		return
 	var tw := create_tween()
 	tw.tween_property(u.node, "scale", Vector3(0.01, 0.01, 0.01), 0.3)
 	await tw.finished
@@ -1386,6 +1491,8 @@ func _build_laser() -> void:
 
 
 func _muzzle(u: Unit) -> Vector3:
+	if u.muzzle_node != null and is_instance_valid(u.muzzle_node) and u.muzzle_node.is_inside_tree():
+		return u.muzzle_node.global_position
 	var gun: float = 0.45
 	if u.weapon != "":
 		var w: Dictionary = WEAPONS[u.weapon]
