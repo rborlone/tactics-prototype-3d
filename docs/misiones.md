@@ -64,3 +64,33 @@ Las zonas de despliegue quedan libres de obstáculos.
 ## Validación
 Si algo está mal (clase desconocida, tablero demasiado pequeño, demasiados obstáculos o unidades...), la misión
 queda marcada como inválida y la pantalla de misiones explica qué corregir.
+
+## Campañas (misiones encadenadas)
+
+Una campaña es otro `.json`, en `campaigns/` (incluidas) o en `user://campaigns/` (las tuyas), con una lista
+ordenada de los `id` de las misiones:
+
+```json
+{
+  "id": "d037b045-5810-4023-9687-b8a69a5438dd",
+  "nombre": "Operación Dunas Rojas",
+  "descripcion": "Una campaña de siete misiones...",
+  "misiones": [
+    "8d102543-b955-4196-89ee-ddbcfc2d0456",
+    "337d810d-c645-4311-a8a4-da3cb3e26f0c"
+  ]
+}
+```
+
+- Las misiones se juegan **en orden**: ganar una desbloquea la siguiente. El progreso se guarda en `campaign.cfg`
+  (en la carpeta de datos del juego) y el botón **Reiniciar progreso** lo borra (pide confirmación con un segundo clic).
+- La pantalla de misiones tiene dos modos: **Campaña** y **Misiones sueltas**. Las sueltas se pueden jugar todas
+  desde el principio y no cuentan para el progreso.
+- Una misma misión puede estar en varias campañas. Si una campaña tiene errores (un `id` que no existe, una misión
+  inválida o repetida) no se puede jugar y se explica qué corregir.
+
+## Briefing y epílogo
+- Al elegir una misión se abre su **briefing**: nombre, historia, objetivo, cuadrilla, enemigos y un esquema del
+  despliegue. Desde ahí se empieza (o se vuelve atrás). Si la misión deja elegir la escuadra, ese paso va después.
+- Al ganar, la pantalla de fin muestra el **epílogo** de la misión (campo `"epilogo"` del JSON de la misión, opcional)
+  y, en campaña, el botón **Siguiente misión**. Tras la última se anuncia que la campaña está completada.

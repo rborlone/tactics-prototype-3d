@@ -119,6 +119,7 @@ Q / E: rotar la cámara    Rueda del mouse: zoom    Flechas: mover la cámara
 F11: pantalla completa"""
 # Misiones: carpetas donde se buscan los .json (las del juego y las del jugador)
 const MISSION_DIRS: Array[String] = ["res://missions", "user://missions"]
+const CAMPAIGN_DIRS: Array[String] = ["res://campaigns", "user://campaigns"]
 const MIN_BOARD := 8
 const MAX_BOARD := 80
 const MAX_UNITS := 14
@@ -216,6 +217,10 @@ var cam: Camera3D
 var pivot: Node3D
 var cam_dist := 16.0
 var markers: Node3D
+var region_root: Node3D
+var sel_ring: MeshInstance3D
+var region_key := ""
+var ring_t := 0.0
 var hud_layer: CanvasLayer
 var hud_msg: Label
 var hud_info: Label
@@ -241,7 +246,27 @@ var mission_detail: RichTextLabel
 var mission_json: TextEdit
 var mission_json_btn: Button
 var mission_start_btn: Button
-var selected_mission := -1
+var selected_mission := -1   # fila elegida en la lista de la pantalla de misiones
+var campaigns: Array[Dictionary] = []
+var campaign_idx := 0
+var campaign_ctx := ""        # id de la campaña en curso ("" = misión suelta)
+var mission_mode := "campana"  # "campana" | "libre"
+var campaign_save_path := "user://campaign.cfg"
+var list_rows: Array[Dictionary] = []
+var mode_btns := {}
+var camp_select: OptionButton
+var camp_label: Label
+var camp_reset_btn: Button
+var camp_reset_armed := false
+var brief_layer: CanvasLayer
+var brief_mission: Dictionary = {}
+var brief_title: Label
+var brief_meta: Label
+var brief_story: RichTextLabel
+var brief_map: Control
+var end_epilogue: RichTextLabel
+var btn_next: Button
+var next_mission_id := ""
 var btn_menu: Button
 var pause_layer: CanvasLayer
 var pause_open := false
@@ -263,7 +288,7 @@ var stats := {}
 var mission_info := {}
 var last_mission := {}
 var anim_speed_choice := 1
-var show_grid := true
+var show_grid := false  # con el contorno de alcance ya no hace falta la rejilla (se puede activar en Ajustes)
 var cam_speed := 1.0
 var grid_node: MeshInstance3D
 ## Sobrevive a reload_current_scene(): reiniciar o volver al inicio recarga la escena entera, lo que
@@ -283,6 +308,7 @@ var menu_descs: Array[Label] = []
 func _ready() -> void:
 	randomize()
 	_load_settings()
+	campaign_ctx = _persist.get("campaign", "")
 	if _persist.has("squad"):  # tras un reinicio se recuerdan las elecciones del menú
 		squad_choice.assign(_persist["squad"])
 		weapon_choice.assign(_persist["weapons"])
@@ -295,7 +321,9 @@ func _ready() -> void:
 	_build_hud()
 	_init_menu_layer()
 	_build_mission_screen()
+	_build_briefing()
 	_load_missions()
+	_load_campaigns()
 	_build_camera()
 	_build_laser()
 	_build_wheel()
@@ -310,6 +338,11 @@ func _ready() -> void:
 		"new":
 			current_mission = _persist.get("mission", {})
 			_start_mission(false)
+		"briefing":
+			_show_menu()
+			var mi := _find_mission_index(str(_persist.get("brief_mission", "")))
+			if mi >= 0:
+				_open_briefing(missions[mi])
 		_:
 			_show_menu()
 
@@ -432,7 +465,7 @@ func _load_settings() -> void:
 	if cfg.load(SETTINGS_PATH) == OK:
 		quality_choice = clampi(int(cfg.get_value("graficos", "calidad", 1)), 0, QUALITY_NAMES.size() - 1)
 		anim_speed_choice = clampi(int(cfg.get_value("juego", "velocidad_anim", 1)), 0, ANIM_SPEEDS.size() - 1)
-		show_grid = bool(cfg.get_value("juego", "rejilla", true))
+		show_grid = bool(cfg.get_value("juego", "rejilla", false))
 		cam_speed = clampf(float(cfg.get_value("juego", "camara", 1.0)), 0.5, 2.0)
 
 
@@ -483,6 +516,12 @@ func _build_board() -> void:
 	board_root.add_child(cover_root)
 	markers = Node3D.new()
 	board_root.add_child(markers)
+	region_root = Node3D.new()
+	board_root.add_child(region_root)
+	region_key = ""
+	sel_ring = _make_ring(0.50, 0.075, Color(0.25, 1.0, 0.45))  # marca verde de la unidad elegida
+	sel_ring.visible = false
+	board_root.add_child(sel_ring)
 	grid_node = null
 	var scn: Dictionary = SCENARIOS.get(current_scenario, SCENARIOS["Desierto"])
 	if _realistic_assets_available():
@@ -1461,6 +1500,7 @@ func _normalize_mission(raw: Dictionary, file: String, origin: String) -> Dictio
 		scn = "Desierto"
 	m["escenario"] = scn
 	m["historia"] = str(raw.get("historia", ""))
+	m["epilogo"] = str(raw.get("epilogo", ""))
 	m["objetivo"] = str(raw.get("objetivo", "Elimina a todos los enemigos."))
 	var w := _to_int(raw.get("tableroWidth", 0), 0)
 	var h := _to_int(raw.get("tableroHeight", 0), 0)
@@ -1569,25 +1609,50 @@ func _build_mission_screen() -> void:
 	outer.add_theme_constant_override("separation", 12)
 	panel.add_child(outer)
 	outer.add_child(_plabel("MISIONES", 36))
+	# Modo: campaña (misiones encadenadas, con desbloqueo) o misiones sueltas
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	outer.add_child(head)
+	var grp := ButtonGroup.new()
+	mode_btns["campana"] = _pbtn("Campaña", func() -> void: _set_mission_mode("campana"), 150)
+	mode_btns["libre"] = _pbtn("Misiones sueltas", func() -> void: _set_mission_mode("libre"), 190)
+	for k in mode_btns:
+		var mb: Button = mode_btns[k]
+		mb.toggle_mode = true
+		mb.button_group = grp
+		head.add_child(mb)
+	camp_select = OptionButton.new()
+	camp_select.add_theme_font_size_override("font_size", 16)
+	camp_select.item_selected.connect(func(i: int) -> void:
+		campaign_idx = i
+		selected_mission = -1
+		_refresh_mission_list())
+	head.add_child(camp_select)
+	camp_label = _plabel("", 15, Color(0.70, 0.80, 0.92))
+	camp_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	camp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	head.add_child(camp_label)
+	camp_reset_btn = _pbtn("Reiniciar progreso", _on_reset_progress, 190)
+	head.add_child(camp_reset_btn)
 	var split := HBoxContainer.new()
 	split.add_theme_constant_override("separation", 20)
 	outer.add_child(split)
 	# Lista de misiones
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(380, 0)
+	left.custom_minimum_size = Vector2(400, 0)
 	left.add_theme_constant_override("separation", 8)
 	split.add_child(left)
 	mission_list = ItemList.new()
-	mission_list.custom_minimum_size = Vector2(380, 380)
-	mission_list.add_theme_font_size_override("font_size", 16)
+	mission_list.custom_minimum_size = Vector2(400, 350)
+	mission_list.add_theme_font_size_override("font_size", 15)
 	mission_list.item_selected.connect(_on_mission_selected)
 	mission_list.item_activated.connect(func(_i: int) -> void: _on_start_mission_pressed())
 	left.add_child(mission_list)
 	left.add_child(_pbtn("Escaramuza libre (clásica)", func() -> void: _show_squad_menu({})))
-	left.add_child(_pbtn("Abrir la carpeta de misiones", func() -> void: OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://missions"))))
+	left.add_child(_pbtn("Abrir las carpetas de misiones", func() -> void: OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://missions"))))
 	# Detalle
 	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(680, 0)
+	right.custom_minimum_size = Vector2(660, 0)
 	right.add_theme_constant_override("separation", 8)
 	split.add_child(right)
 	mission_title = _plabel("", 28)
@@ -1596,12 +1661,12 @@ func _build_mission_screen() -> void:
 	right.add_child(mission_meta)
 	mission_detail = RichTextLabel.new()
 	mission_detail.bbcode_enabled = true
-	mission_detail.custom_minimum_size = Vector2(680, 310)
+	mission_detail.custom_minimum_size = Vector2(660, 280)
 	mission_detail.scroll_active = true
 	right.add_child(mission_detail)
 	mission_json = TextEdit.new()
 	mission_json.editable = false
-	mission_json.custom_minimum_size = Vector2(680, 310)
+	mission_json.custom_minimum_size = Vector2(660, 280)
 	mission_json.add_theme_font_size_override("font_size", 13)
 	mission_json.visible = false
 	right.add_child(mission_json)
@@ -1609,7 +1674,7 @@ func _build_mission_screen() -> void:
 	row.add_theme_constant_override("separation", 12)
 	mission_json_btn = _pbtn("Ver JSON", _toggle_json, 150)
 	row.add_child(mission_json_btn)
-	mission_start_btn = _pbtn("COMENZAR MISIÓN", _on_start_mission_pressed)
+	mission_start_btn = _pbtn("VER BRIEFING", _on_start_mission_pressed)
 	mission_start_btn.add_theme_font_size_override("font_size", 22)
 	mission_start_btn.custom_minimum_size = Vector2(300, 52)
 	mission_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1619,49 +1684,261 @@ func _build_mission_screen() -> void:
 
 func _show_missions() -> void:
 	menu_layer.visible = false
+	brief_layer.visible = false
 	mission_layer.visible = true
+	if mission_mode == "campana" and _usable_campaigns().is_empty():
+		mission_mode = "libre"  # no hay ninguna campaña válida
 	_refresh_mission_list()
+
+
+func _set_mission_mode(mode: String) -> void:
+	if mode == "campana" and _usable_campaigns().is_empty():
+		mode = "libre"
+	mission_mode = mode
+	selected_mission = -1
+	_refresh_mission_list()
+
+
+## Campañas que se pueden jugar (válidas y con al menos una misión).
+func _usable_campaigns() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for c in campaigns:
+		if c.get("valida", false) and not (c["ids"] as Array).is_empty():
+			out.append(c)
+	return out
+
+
+func _find_mission_index(mid: String) -> int:
+	for i in missions.size():
+		if str(missions[i].get("id", "")) == mid:
+			return i
+	return -1
 
 
 func _refresh_mission_list() -> void:
 	mission_list.clear()
-	for i in missions.size():
-		var m: Dictionary = missions[i]
-		var txt: String
-		if m.get("valida", false):
-			txt = "%d. %s   (%s %d×%d)" % [i + 1, m["nombre"], m["escenario"], m["w"], m["h"]]
-		else:
-			txt = "[!] %s  (inválida)" % m["file"]
-		mission_list.add_item(txt)
-		if not m.get("valida", false):
-			mission_list.set_item_custom_fg_color(i, Color(1.0, 0.55, 0.50))
-	if missions.is_empty():
+	list_rows.clear()
+	var campaign_mode := mission_mode == "campana"
+	var usable := _usable_campaigns()
+	mode_btns["campana"].set_pressed_no_signal(campaign_mode)
+	mode_btns["libre"].set_pressed_no_signal(not campaign_mode)
+	mode_btns["campana"].disabled = usable.is_empty()
+	camp_select.visible = campaign_mode and usable.size() > 1
+	camp_reset_btn.visible = campaign_mode
+	if campaign_mode:
+		campaign_idx = clampi(campaign_idx, 0, usable.size() - 1)
+		if camp_select.item_count != usable.size():
+			camp_select.clear()
+			for c in usable:
+				camp_select.add_item(str(c["nombre"]))
+		camp_select.selected = campaign_idx
+		var c: Dictionary = usable[campaign_idx]
+		var ids: Array = c["ids"]
+		var done := _progress_ids(str(c["id"]))
+		var n_done := 0
+		var first_open := -1
+		for i in ids.size():
+			var mi := _find_mission_index(str(ids[i]))
+			var m: Dictionary = missions[mi]
+			var completed := done.has(ids[i])
+			var unlocked := i == 0 or done.has(ids[i - 1])
+			list_rows.append({"mi": mi, "locked": not unlocked, "done": completed})
+			var txt := "%d. %s" % [i + 1, m["nombre"]]  # el escenario y el tamaño se ven en el detalle
+			if completed:
+				txt += "  ·  completada"
+				n_done += 1
+			elif not unlocked:
+				txt += "  ·  bloqueada"
+			elif first_open < 0:
+				first_open = i
+			mission_list.add_item(txt)
+			if completed:
+				mission_list.set_item_custom_fg_color(i, Color(0.55, 0.90, 0.60))
+			elif not unlocked:
+				mission_list.set_item_custom_fg_color(i, Color(0.50, 0.50, 0.55))
+		camp_label.text = "%s — %d de %d misiones completadas" % [c["nombre"], n_done, ids.size()]
+		if selected_mission < 0 or selected_mission >= list_rows.size():
+			selected_mission = first_open if first_open >= 0 else 0
+	else:
+		for i in missions.size():
+			var m2: Dictionary = missions[i]
+			list_rows.append({"mi": i, "locked": false, "done": false})
+			var txt2: String
+			if m2.get("valida", false):
+				txt2 = "%d. %s   (%s %d×%d)" % [i + 1, m2["nombre"], m2["escenario"], m2["w"], m2["h"]]
+			else:
+				txt2 = "[!] %s  (inválida)" % m2["file"]
+			mission_list.add_item(txt2)
+			if not m2.get("valida", false):
+				mission_list.set_item_custom_fg_color(i, Color(1.0, 0.55, 0.50))
+		camp_label.text = "Elige cualquier misión; las sueltas no cuentan para el progreso de la campaña."
+		if selected_mission < 0 or selected_mission >= list_rows.size():
+			selected_mission = 0
+	if list_rows.is_empty():
 		mission_title.text = "Sin misiones"
 		mission_meta.text = ""
-		mission_detail.text = "No se encontró ningún archivo .json en res://missions ni en user://missions."
+		mission_detail.text = "No se encontró ningún archivo .json de misiones en res://missions ni en user://missions."
 		mission_start_btn.disabled = true
 		return
-	if selected_mission < 0 or selected_mission >= missions.size():
-		selected_mission = 0
 	mission_list.select(selected_mission)
 	_on_mission_selected(selected_mission)
 
 
-func _on_mission_selected(idx: int) -> void:
-	selected_mission = idx
-	var m: Dictionary = missions[idx]
+func _on_mission_selected(row: int) -> void:
+	selected_mission = row
+	var info: Dictionary = list_rows[row]
+	var m: Dictionary = missions[int(info["mi"])]
 	var valid: bool = m.get("valida", false)
 	mission_title.text = str(m["nombre"])
+	var status := ""
+	if info["done"]:
+		status = "  ·  COMPLETADA"
+	elif info["locked"]:
+		status = "  ·  BLOQUEADA"
 	if valid:
 		var dn: String = DIFFICULTY[int(m["dificultad"])]["name"]
-		mission_meta.text = "%s  ·  tablero %d×%d  ·  dificultad %s  ·  misión %s  ·  %s" % [
-			m["escenario"], m["w"], m["h"], dn, m["origen"], m["file"]]
+		mission_meta.text = "%s  ·  tablero %d×%d  ·  dificultad %s  ·  %s%s" % [m["escenario"], m["w"], m["h"], dn, m["file"], status]
 	else:
 		mission_meta.text = "%s  ·  misión %s" % [m["file"], m["origen"]]
-	mission_detail.text = _mission_details_bbcode(m)
+	var detail := _mission_details_bbcode(m)
+	if info["locked"]:
+		detail = "[color=#ffcc66][b]Bloqueada:[/b] completa antes la misión anterior de la campaña.[/color]\n\n" + detail
+	mission_detail.text = detail
 	var original := str(m.get("texto", ""))
 	mission_json.text = original if original != "" else JSON.stringify(m.get("raw", {}), "  ", false)
-	mission_start_btn.disabled = not valid
+	mission_start_btn.disabled = not valid or info["locked"]
+
+
+# ---------- Campañas (archivos JSON) ----------
+# Una campaña es un .json en res://campaigns o user://campaigns:
+# { "id": "<guid>", "nombre": "...", "descripcion": "...", "misiones": ["<id misión 1>", "<id misión 2>", ...] }
+# Se juegan en orden: ganar una misión desbloquea la siguiente. El progreso se guarda en campaign.cfg.
+
+func _load_campaigns() -> void:
+	campaigns.clear()
+	DirAccess.make_dir_recursive_absolute("user://campaigns")
+	for dir_path in CAMPAIGN_DIRS:
+		var origin := "incluida" if dir_path.begins_with("res://") else "personalizada"
+		var d := DirAccess.open(dir_path)
+		if d == null:
+			continue
+		var files: Array = []
+		for f in d.get_files():
+			if f.ends_with(".json"):
+				files.append(f)
+		files.sort()
+		for f in files:
+			var path := dir_path.path_join(f)
+			var data: Variant = _read_json_file(path)
+			var text := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+			var c: Dictionary
+			if typeof(data) != TYPE_DICTIONARY:
+				c = {"file": f, "nombre": f, "descripcion": "", "ids": [], "valida": false, "origen": origin,
+					"errores": ["el archivo no es un JSON válido (se esperaba un objeto { ... })"]}
+			else:
+				c = _normalize_campaign(data, f, origin)
+			c["texto"] = text
+			campaigns.append(c)
+
+
+func _normalize_campaign(raw: Dictionary, file: String, origin: String) -> Dictionary:
+	var errs: Array[String] = []
+	var c := {"file": file, "origen": origin, "raw": raw}
+	c["id"] = str(raw.get("id", ""))
+	if c["id"] == "":
+		errs.append("falta 'id' (un GUID único)")
+	c["nombre"] = str(raw.get("nombre", ""))
+	if c["nombre"] == "":
+		errs.append("falta 'nombre'")
+		c["nombre"] = file
+	c["descripcion"] = str(raw.get("descripcion", ""))
+	var ids: Array = []
+	var list: Variant = raw.get("misiones", [])
+	if typeof(list) != TYPE_ARRAY or (list as Array).is_empty():
+		errs.append("'misiones' debe ser una lista con los id de las misiones, en orden")
+	else:
+		for i in (list as Array).size():
+			var mid := str(list[i])
+			var mi := _find_mission_index(mid)
+			if mi < 0:
+				errs.append("misiones[%d]: no existe ninguna misión con id '%s'" % [i, mid])
+			elif not missions[mi].get("valida", false):
+				errs.append("misiones[%d]: la misión '%s' tiene errores" % [i, missions[mi]["nombre"]])
+			elif ids.has(mid):
+				errs.append("misiones[%d]: la misión '%s' está repetida" % [i, missions[mi]["nombre"]])
+			else:
+				ids.append(mid)
+	c["ids"] = ids
+	c["errores"] = errs
+	c["valida"] = errs.is_empty()
+	return c
+
+
+## Id de las misiones completadas de una campaña.
+func _progress_ids(cid: String) -> Array:
+	var cfg := ConfigFile.new()
+	if cfg.load(campaign_save_path) == OK:
+		var v: Variant = cfg.get_value("progreso", cid, [])
+		if typeof(v) == TYPE_ARRAY:
+			return v
+	return []
+
+
+func _progress_set(cid: String, ids: Array) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(campaign_save_path)  # si no existe todavía, se crea
+	cfg.set_value("progreso", cid, ids)
+	cfg.save(campaign_save_path)
+
+
+func _current_campaign() -> Dictionary:
+	for c in campaigns:
+		if str(c.get("id", "")) == campaign_ctx and c.get("valida", false):
+			return c
+	return {}
+
+
+## Marca la misión actual como completada en la campaña en curso (si la hay).
+func _campaign_mark_done() -> void:
+	var c := _current_campaign()
+	var mid := str(current_mission.get("id", ""))
+	if c.is_empty() or not (c["ids"] as Array).has(mid):
+		return
+	var done := _progress_ids(campaign_ctx)
+	if not done.has(mid):
+		done.append(mid)
+		_progress_set(campaign_ctx, done)
+		_log("Misión completada: progreso de la campaña guardado.", 2)
+
+
+## Id de la misión que sigue en la campaña en curso, o "" si era la última.
+func _campaign_next_id() -> String:
+	var c := _current_campaign()
+	if c.is_empty():
+		return ""
+	var ids: Array = c["ids"]
+	var i := ids.find(str(current_mission.get("id", "")))
+	if i < 0 or i + 1 >= ids.size():
+		return ""
+	return str(ids[i + 1])
+
+
+func _on_reset_progress() -> void:
+	var usable := _usable_campaigns()
+	if usable.is_empty():
+		return
+	if not camp_reset_armed:
+		camp_reset_armed = true
+		camp_reset_btn.text = "¿Seguro? Pulsa otra vez"
+		get_tree().create_timer(3.0, true).timeout.connect(func() -> void:
+			camp_reset_armed = false
+			camp_reset_btn.text = "Reiniciar progreso")
+		return
+	camp_reset_armed = false
+	camp_reset_btn.text = "Reiniciar progreso"
+	_progress_set(str(usable[campaign_idx]["id"]), [])
+	selected_mission = -1
+	_refresh_mission_list()
 
 
 func _mission_details_bbcode(m: Dictionary) -> String:
@@ -1702,17 +1979,160 @@ func _toggle_json() -> void:
 	mission_json_btn.text = "Ver detalles" if show_json else "Ver JSON"
 
 
+## Botón principal de la pantalla de misiones: abre el briefing de la misión elegida.
 func _on_start_mission_pressed() -> void:
-	if selected_mission < 0 or selected_mission >= missions.size():
+	if selected_mission < 0 or selected_mission >= list_rows.size():
 		return
-	var m: Dictionary = missions[selected_mission]
-	if not m.get("valida", false):
+	var info: Dictionary = list_rows[selected_mission]
+	var m: Dictionary = missions[int(info["mi"])]
+	if not m.get("valida", false) or info["locked"]:
 		return
+	campaign_ctx = ""
+	if mission_mode == "campana":
+		campaign_ctx = str(_usable_campaigns()[campaign_idx]["id"])
+	_open_briefing(m)
+
+
+# ---------- Briefing de la misión ----------
+
+func _build_briefing() -> void:
+	brief_layer = CanvasLayer.new()
+	brief_layer.layer = 12
+	brief_layer.visible = false
+	add_child(brief_layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.93)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	brief_layer.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	brief_layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	center.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.custom_minimum_size = Vector2(1060, 0)
+	vb.add_theme_constant_override("separation", 12)
+	panel.add_child(vb)
+	vb.add_child(_plabel("BRIEFING DE MISIÓN", 15, Color(0.60, 0.70, 0.85)))
+	brief_title = _plabel("", 42)
+	vb.add_child(brief_title)
+	brief_meta = _plabel("", 15, Color(0.62, 0.72, 0.85))
+	vb.add_child(brief_meta)
+	vb.add_child(HSeparator.new())
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 24)
+	vb.add_child(cols)
+	brief_story = RichTextLabel.new()
+	brief_story.bbcode_enabled = true
+	brief_story.custom_minimum_size = Vector2(640, 330)
+	brief_story.add_theme_font_size_override("normal_font_size", 17)
+	brief_story.add_theme_font_size_override("bold_font_size", 17)
+	brief_story.scroll_active = true
+	cols.add_child(brief_story)
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(360, 0)
+	right.add_theme_constant_override("separation", 6)
+	cols.add_child(right)
+	right.add_child(_plabel("Despliegue", 17))
+	brief_map = Control.new()
+	brief_map.custom_minimum_size = Vector2(360, 310)
+	brief_map.draw.connect(_draw_brief_map)
+	right.add_child(brief_map)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.add_child(_pbtn("Atrás", _briefing_back, 140))
+	var go := _pbtn("COMENZAR MISIÓN", _briefing_start)
+	go.add_theme_font_size_override("font_size", 22)
+	go.custom_minimum_size = Vector2(300, 54)
+	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(go)
+	vb.add_child(row)
+
+
+func _open_briefing(m: Dictionary) -> void:
+	brief_mission = m
+	brief_title.text = str(m["nombre"])
+	var dn: String = DIFFICULTY[int(m["dificultad"])]["name"]
+	var meta := "%s  ·  tablero %d×%d  ·  dificultad %s" % [m["escenario"], m["w"], m["h"], dn]
+	var c := _current_campaign()
+	if not c.is_empty():
+		meta += "  ·  campaña: %s" % c["nombre"]
+	brief_meta.text = meta
+	brief_story.text = _mission_details_bbcode(m)
+	mission_layer.visible = false
+	menu_layer.visible = false
+	brief_layer.visible = true
+	brief_map.queue_redraw()
+
+
+func _briefing_back() -> void:
+	brief_layer.visible = false
+	_show_missions()
+
+
+func _briefing_start() -> void:
+	brief_layer.visible = false
+	var m := brief_mission
 	if (m["cuadrilla"] as Array).is_empty():
-		_show_squad_menu(m)
+		_show_squad_menu(m)  # la misión deja elegir la escuadra
 	else:
 		current_mission = m.duplicate(true)
 		_start_mission(false)
+
+
+## Esquema del despliegue: forma del tablero, zonas de cada bando y una idea de los obstáculos.
+func _draw_brief_map() -> void:
+	if brief_mission.is_empty():
+		return
+	var w := int(brief_mission["w"])
+	var h := int(brief_mission["h"])
+	var area := brief_map.size
+	var sc := minf((area.x - 24.0) / w, (area.y - 44.0) / h)
+	var bs := Vector2(w, h) * sc
+	var org := Vector2((area.x - bs.x) / 2.0, 6.0 + (area.y - 44.0 - bs.y) / 2.0)
+	var font := brief_map.get_theme_default_font()
+	brief_map.draw_rect(Rect2(org, bs), Color(0.17, 0.15, 0.13))
+	var horizontal := w >= h
+	var depth := 0.16
+	var pz: Rect2
+	var ez: Rect2
+	if horizontal:
+		pz = Rect2(org, Vector2(bs.x * depth, bs.y))
+		ez = Rect2(org + Vector2(bs.x * (1.0 - depth), 0.0), Vector2(bs.x * depth, bs.y))
+	else:
+		pz = Rect2(org + Vector2(0.0, bs.y * (1.0 - depth)), Vector2(bs.x, bs.y * depth))
+		ez = Rect2(org, Vector2(bs.x, bs.y * depth))
+	brief_map.draw_rect(pz, Color(0.25, 0.55, 1.0, 0.45))
+	brief_map.draw_rect(ez, Color(1.0, 0.30, 0.30, 0.45))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(brief_mission.get("id", "")))
+	var tall := int(brief_mission.get("altos", 0))
+	var low := int(brief_mission.get("bajos", 0))
+	for i in mini(tall + low, 170):
+		var u := rng.randf_range(depth + 0.03, 1.0 - depth - 0.03)
+		var v := rng.randf()
+		var pos := org + (Vector2(u * bs.x, v * bs.y) if horizontal else Vector2(v * bs.x, u * bs.y))
+		var big := i < tall
+		var s := maxf(2.0, sc * (1.0 if big else 0.7))
+		brief_map.draw_rect(Rect2(pos, Vector2(s, s)), Color(0.66, 0.66, 0.72) if big else Color(0.58, 0.44, 0.30))
+	brief_map.draw_rect(Rect2(org, bs), Color(0.50, 0.62, 0.80, 0.95), false, 2.0)
+	var ly := area.y - 24.0
+	brief_map.draw_rect(Rect2(8.0, ly, 12.0, 12.0), Color(0.25, 0.55, 1.0, 0.8))
+	brief_map.draw_string(font, Vector2(26.0, ly + 11.0), "Tu despliegue", HORIZONTAL_ALIGNMENT_LEFT, 110, 13, Color(0.9, 0.9, 0.95))
+	brief_map.draw_rect(Rect2(140.0, ly, 12.0, 12.0), Color(1.0, 0.30, 0.30, 0.8))
+	brief_map.draw_string(font, Vector2(158.0, ly + 11.0), "Enemigos", HORIZONTAL_ALIGNMENT_LEFT, 90, 13, Color(0.9, 0.9, 0.95))
+	brief_map.draw_string(font, Vector2(area.x - 110.0, ly + 11.0), "%d × %d casillas" % [w, h], HORIZONTAL_ALIGNMENT_RIGHT, 104, 13, Color(0.7, 0.8, 0.9))
+
+
+## Tras ganar una misión de campaña: recarga la escena y abre el briefing de la siguiente
+## (así el estado de la misión anterior no queda a medias).
+func _next_mission() -> void:
+	if next_mission_id == "":
+		return
+	_persist["pending"] = "briefing"
+	_persist["brief_mission"] = next_mission_id
+	_reload_game()
 
 
 ## Escaramuza libre: tablero clásico de 14×9 con la escuadra y las opciones del menú.
@@ -1746,6 +2166,7 @@ func _show_menu() -> void:
 	action_mode = ""
 	_close_wheel()
 	end_layer.visible = false
+	brief_layer.visible = false
 	in_menu = true
 	hud_layer.visible = false
 	if markers != null:
@@ -1760,6 +2181,7 @@ func _start_mission(replay: bool = false) -> void:
 	end_layer.visible = false
 	mission_layer.visible = false
 	menu_layer.visible = false
+	brief_layer.visible = false
 	if current_mission.is_empty() or (current_mission.get("origen", "") == "Escaramuza" and not replay):
 		current_mission = _skirmish_mission()
 	var m: Dictionary = current_mission
@@ -1769,6 +2191,7 @@ func _start_mission(replay: bool = false) -> void:
 	_persist["difficulty"] = difficulty_choice
 	_persist["stage"] = stage
 	_persist["mission"] = m
+	_persist["campaign"] = campaign_ctx
 	W = int(m["w"])
 	H = int(m["h"])
 	mission_diff = int(m["dificultad"])
@@ -1866,6 +2289,11 @@ func _process(delta: float) -> void:
 		pivot.position += pivot.basis * dir * 8.0 * maxf(1.0, cam_dist / 16.0) * cam_speed * delta / maxf(Engine.time_scale, 0.01)
 		pivot.position.x = clampf(pivot.position.x, -W / 2.0, W / 2.0)
 		pivot.position.z = clampf(pivot.position.z, -H / 2.0, H / 2.0)
+	if sel_ring != null and is_instance_valid(sel_ring) and sel_ring.visible and selected != null and selected.node != null:
+		ring_t += delta
+		var pulse := 1.0 + 0.05 * sin(ring_t * 3.2)
+		sel_ring.position = selected.node.position + Vector3(0, 0.05, 0)
+		sel_ring.scale = Vector3(pulse, 0.18, pulse)
 
 
 # ---------- Menú y arranque de misión ----------
@@ -2191,7 +2619,8 @@ func _check_end() -> void:
 		game_over = true
 		message = "¡VICTORIA!"
 		_log("¡VICTORIA!", 2)
-		_schedule_end_screen("VICTORIA", Color(0.45, 1.0, 0.55))
+		_campaign_mark_done()
+		_schedule_end_screen("VICTORIA", Color(0.45, 1.0, 0.55), true)
 	elif players.is_empty():
 		game_over = true
 		message = "DERROTA."
@@ -3098,6 +3527,14 @@ func _build_end_screen() -> void:
 	end_stats.fit_content = true
 	end_stats.custom_minimum_size = Vector2(660, 140)
 	vb.add_child(end_stats)
+	end_epilogue = RichTextLabel.new()
+	end_epilogue.bbcode_enabled = true
+	end_epilogue.fit_content = true
+	end_epilogue.custom_minimum_size = Vector2(660, 0)
+	end_epilogue.add_theme_font_size_override("normal_font_size", 16)
+	end_epilogue.add_theme_font_size_override("bold_font_size", 16)
+	end_epilogue.visible = false
+	vb.add_child(end_epilogue)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 10)
@@ -3107,18 +3544,21 @@ func _build_end_screen() -> void:
 	var fresh := _pbtn("Nueva misión", func() -> void: _restart_mission(false), 150)
 	fresh.tooltip_text = "Mapa y enemigos nuevos"
 	row.add_child(fresh)
+	btn_next = _pbtn("Siguiente misión", _next_mission, 190)
+	btn_next.visible = false
+	row.add_child(btn_next)
 	row.add_child(_pbtn("Registro", func() -> void: _open_pause("log"), 130))
 	row.add_child(_pbtn("Menú", _go_home, 110))
 	vb.add_child(row)
 
 
-func _schedule_end_screen(title: String, color: Color) -> void:
+func _schedule_end_screen(title: String, color: Color, win: bool = false) -> void:
 	# Deja ver la última animación antes de mostrar el resumen
 	var tm := get_tree().create_timer(1.2, false)
-	tm.timeout.connect(func() -> void: _show_end_screen(title, color))
+	tm.timeout.connect(func() -> void: _show_end_screen(title, color, win))
 
 
-func _show_end_screen(title: String, color: Color) -> void:
+func _show_end_screen(title: String, color: Color, win: bool = false) -> void:
 	if not game_over or in_menu:
 		return
 	_close_wheel()
@@ -3126,6 +3566,20 @@ func _show_end_screen(title: String, color: Color) -> void:
 	end_title.add_theme_color_override("font_color", color)
 	end_sub.text = "%s · terminada en el turno %d" % [current_mission.get("nombre", "Misión"), turn_number]
 	end_stats.text = _stats_bbcode()
+	# Epílogo de la misión y, en campaña, acceso a la siguiente
+	var epilogue := ""
+	btn_next.visible = false
+	next_mission_id = ""
+	if win:
+		epilogue = "[i]%s[/i]" % str(current_mission.get("epilogo", "")) if str(current_mission.get("epilogo", "")) != "" else ""
+		if _current_campaign().is_empty() == false:
+			next_mission_id = _campaign_next_id()
+			if next_mission_id != "":
+				btn_next.visible = true
+			else:
+				epilogue += ("\n\n" if epilogue != "" else "") + "[b]¡Campaña completada![/b]"
+	end_epilogue.text = epilogue
+	end_epilogue.visible = epilogue != ""
 	end_layer.visible = true
 
 
@@ -3481,48 +3935,291 @@ func _update_laser() -> void:
 	laser_label.modulate = col
 
 
+# ---------- Marcadores vectoriales: marca de selección, alcance y objetivos ----------
+# En vez de pintar casillas, el alcance se dibuja como un contorno suave (el borde real de lo que se puede
+# alcanzar, con las esquinas redondeadas) y los objetivos como círculos. La unidad elegida lleva un anillo verde.
+
+func _flat_material(color: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = color
+	if color.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+
+func _make_ring(radius: float, band: float, color: Color) -> MeshInstance3D:
+	var tm := TorusMesh.new()
+	tm.outer_radius = radius
+	tm.inner_radius = radius - band
+	tm.rings = 48
+	tm.ring_segments = 6
+	var mi := MeshInstance3D.new()
+	mi.mesh = tm
+	mi.material_override = _flat_material(color)
+	mi.scale = Vector3(1.0, 0.18, 1.0)  # aplanado: un aro sobre el suelo
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _make_disc(radius: float, color: Color) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = 0.01
+	cm.radial_segments = 40
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = _flat_material(color)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Círculo sobre una casilla (aro + relleno suave). Se usa para enemigos, aliados y destinos.
+func _add_ring(pos: Vector2i, color: Color, radius: float = 0.46, filled: bool = true) -> void:
+	var base := _tile_to_world(pos)
+	var r := _make_ring(radius, 0.07, Color(color.r, color.g, color.b, 0.95))
+	r.position = base + Vector3(0, 0.05, 0)
+	markers.add_child(r)
+	if filled:
+		var d := _make_disc(radius - 0.04, Color(color.r, color.g, color.b, 0.20))
+		d.position = base + Vector3(0, 0.035, 0)
+		markers.add_child(d)
+
+
+## Vista previa de la explosión de una granada: círculo de 1.5 casillas de radio (zona de 3×3).
+func _add_blast(center: Vector2i) -> void:
+	var base := _tile_to_world(center)
+	var d := _make_disc(1.5, Color(1.0, 0.50, 0.10, 0.26))
+	d.position = base + Vector3(0, 0.035, 0)
+	markers.add_child(d)
+	var r := _make_ring(1.5, 0.08, Color(1.0, 0.60, 0.20, 0.95))
+	r.position = base + Vector3(0, 0.05, 0)
+	markers.add_child(r)
+
+
+func _loop_area(lp: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in lp.size():
+		var p := lp[i]
+		var q := lp[(i + 1) % lp.size()]
+		a += p.x * q.y - q.x * p.y
+	return a / 2.0
+
+
+## Bordes de un conjunto de casillas encadenados en contornos cerrados (en coordenadas de esquina).
+func _region_loops(tiles: Dictionary) -> Array:
+	var edges := {}  # esquina de salida -> lista de esquinas de llegada
+	var total := 0
+	for t in tiles:
+		var x: int = t.x
+		var y: int = t.y
+		var sides := [[Vector2i.UP, Vector2i(x, y), Vector2i(x + 1, y)],
+			[Vector2i.RIGHT, Vector2i(x + 1, y), Vector2i(x + 1, y + 1)],
+			[Vector2i.DOWN, Vector2i(x + 1, y + 1), Vector2i(x, y + 1)],
+			[Vector2i.LEFT, Vector2i(x, y + 1), Vector2i(x, y)]]
+		for s in sides:
+			if not tiles.has(t + s[0]):  # lado sin vecina: es parte del borde (sentido horario)
+				if not edges.has(s[1]):
+					edges[s[1]] = []
+				edges[s[1]].append(s[2])
+				total += 1
+	var loops: Array = []
+	var guard := total + 4
+	while not edges.is_empty() and guard > 0:
+		var start: Vector2i = edges.keys()[0]
+		var cur := start
+		var din := Vector2i.ZERO
+		var lp := PackedVector2Array()
+		while guard > 0:
+			guard -= 1
+			var ends: Array = edges.get(cur, [])
+			if ends.is_empty():
+				break
+			var nxt: Vector2i = ends[0]
+			if ends.size() > 1 and din != Vector2i.ZERO:
+				# En un vértice compartido por dos casillas en diagonal se gira a la derecha, para que
+				# cada región siga su propio contorno.
+				var best := -99
+				for e in ends:
+					var dd: Vector2i = e - cur
+					var cr := din.x * dd.y - din.y * dd.x
+					if cr > best:
+						best = cr
+						nxt = e
+			ends.erase(nxt)
+			if ends.is_empty():
+				edges.erase(cur)
+			lp.append(Vector2(cur))
+			din = nxt - cur
+			cur = nxt
+			if cur == start:
+				break
+		if lp.size() >= 3:
+			loops.append(lp)
+	return loops
+
+
+func _simplify_loop(lp: PackedVector2Array) -> PackedVector2Array:
+	var n := lp.size()
+	var out := PackedVector2Array()
+	for i in n:
+		var a := lp[(i - 1 + n) % n]
+		var b := lp[i]
+		var c := lp[(i + 1) % n]
+		if absf((b - a).normalized().cross((c - b).normalized())) > 0.001:
+			out.append(b)  # solo se conservan las esquinas reales
+	return out
+
+
+## Corte de esquinas de Chaikin: redondea el contorno.
+func _chaikin(pts: PackedVector2Array, iters: int) -> PackedVector2Array:
+	var cur := pts
+	for it in iters:
+		var nxt := PackedVector2Array()
+		for i in cur.size():
+			var a := cur[i]
+			var b := cur[(i + 1) % cur.size()]
+			nxt.append(a.lerp(b, 0.25))
+			nxt.append(a.lerp(b, 0.75))
+		cur = nxt
+	return cur
+
+
+func _avg_normal(prev: Vector2, cur: Vector2, next: Vector2) -> Vector2:
+	var d1 := (cur - prev).normalized()
+	var d2 := (next - cur).normalized()
+	var n := Vector2(-d1.y, d1.x) + Vector2(-d2.y, d2.x)
+	if n.length() < 0.001:
+		n = Vector2(-d1.y, d1.x)
+	return n.normalized()
+
+
+## Cinta de ancho 'width' siguiendo un contorno cerrado, a la altura y.
+func _ribbon_mesh(pts: PackedVector2Array, width: float, y: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := pts.size()
+	var hw := width / 2.0
+	for i in n:
+		var p0 := pts[i]
+		var p1 := pts[(i + 1) % n]
+		var n0 := _avg_normal(pts[(i - 1 + n) % n], p0, p1) * hw
+		var n1 := _avg_normal(p0, p1, pts[(i + 2) % n]) * hw
+		var a := Vector3(p0.x + n0.x - W / 2.0, y, p0.y + n0.y - H / 2.0)
+		var b := Vector3(p0.x - n0.x - W / 2.0, y, p0.y - n0.y - H / 2.0)
+		var c := Vector3(p1.x + n1.x - W / 2.0, y, p1.y + n1.y - H / 2.0)
+		var d := Vector3(p1.x - n1.x - W / 2.0, y, p1.y - n1.y - H / 2.0)
+		for v in [a, b, c, b, d, c]:
+			st.add_vertex(v)
+	return st.commit()
+
+
+func _fill_mesh(pts: PackedVector2Array, y: float) -> ArrayMesh:
+	var idx := Geometry2D.triangulate_polygon(pts)
+	if idx.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in idx:
+		st.add_vertex(Vector3(pts[i].x - W / 2.0, y, pts[i].y - H / 2.0))
+	return st.commit()
+
+
+## Dibuja el alcance como contorno suave + relleno tenue. Si no cambió, no se reconstruye.
+func _set_region(tiles: Dictionary, color: Color) -> void:
+	var h := 0
+	for t in tiles:
+		h += hash(t)
+	var key := "%d_%d_%s" % [tiles.size(), h, color.to_html()]
+	if key == region_key:
+		return
+	region_key = key
+	for c in region_root.get_children():
+		c.queue_free()
+	if tiles.is_empty():
+		return
+	var loops := _region_loops(tiles)
+	var outer_sign := 0.0
+	var biggest := 0.0
+	for lp in loops:
+		var a := _loop_area(lp)
+		if absf(a) > biggest:
+			biggest = absf(a)
+			outer_sign = signf(a)
+	for lp in loops:
+		var pts := _chaikin(_simplify_loop(lp), 3)
+		if pts.size() < 3:
+			continue
+		var rib := MeshInstance3D.new()
+		rib.mesh = _ribbon_mesh(pts, 0.07, 0.04)
+		rib.material_override = _flat_material(Color(color.r, color.g, color.b, 0.95))
+		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		region_root.add_child(rib)
+		if signf(_loop_area(lp)) == outer_sign:  # el relleno solo va dentro de los contornos exteriores
+			var fm := _fill_mesh(pts, 0.03)
+			if fm != null:
+				var fill := MeshInstance3D.new()
+				fill.mesh = fm
+				fill.material_override = _flat_material(Color(color.r, color.g, color.b, 0.15))
+				fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				region_root.add_child(fill)
+
+
 func _refresh_markers() -> void:
+	if markers == null or region_root == null or sel_ring == null:
+		return
 	for c in markers.get_children():
 		c.queue_free()
-	if selected != null:
-		_add_marker(selected.pos, Color(1, 0.9, 0.2, 0.5))
-		if _can_act() and selected.ap > 0 and not skill_mode:
+	var region := {}
+	var region_color := Color(0.35, 0.65, 1.0)
+	var u := selected
+	if u == null or u.node == null:
+		sel_ring.visible = false
+	else:
+		sel_ring.visible = true
+		var ring_color := Color(0.25, 1.0, 0.45) if u.ap > 0 else Color(0.45, 0.70, 0.55)
+		(sel_ring.material_override as StandardMaterial3D).albedo_color = ring_color
+		if _can_act() and u.ap > 0 and not skill_mode:
 			if action_mode != "shoot":
-				for t in reachable(selected):
-					if t != selected.pos:
-						_add_marker(t, Color(0.3, 0.6, 1.0, 0.35))
+				region = reachable(u)
+				region.erase(u.pos)
 			if action_mode != "move":
-				for u in units:
-					if u.team == 1 and can_shoot(selected, u):
-						_add_marker(u.pos, _target_color(selected, u, 0.5))
+				for e in units:
+					if e.team == 1 and can_shoot(u, e):
+						_add_ring(e.pos, _target_color(u, e, 1.0))
 		elif skill_mode:
-			match selected.skill:
+			match u.skill:
 				"granada":
-					for x in W:
-						for y in H:
+					region_color = Color(0.45, 1.0, 0.40)
+					for x in range(maxi(0, u.pos.x - GRENADE_RANGE), mini(W, u.pos.x + GRENADE_RANGE + 1)):
+						for y in range(maxi(0, u.pos.y - GRENADE_RANGE), mini(H, u.pos.y + GRENADE_RANGE + 1)):
 							var p := Vector2i(x, y)
-							if manhattan(selected.pos, p) <= GRENADE_RANGE and has_los(selected.pos, p) and not cover.has(p):
-								_add_marker(p, Color(0.5, 1.0, 0.4, 0.22))
-					if in_bounds(hover) and manhattan(selected.pos, hover) <= GRENADE_RANGE and has_los(selected.pos, hover):
-						for dx in range(-1, 2):
-							for dy in range(-1, 2):
-								var q := hover + Vector2i(dx, dy)
-								if in_bounds(q):
-									_add_marker(q, Color(1.0, 0.5, 0.1, 0.45))
+							if p != u.pos and manhattan(u.pos, p) <= GRENADE_RANGE and has_los(u.pos, p) and not cover.has(p):
+								region[p] = true
+					if in_bounds(hover) and region.has(hover):
+						_add_blast(hover)
 				"certero", "rafaga":
-					for u in units:
-						if u.team == 1 and can_shoot(selected, u):
-							_add_marker(u.pos, _target_color(selected, u, 0.55))
+					for e in units:
+						if e.team == 1 and can_shoot(u, e):
+							_add_ring(e.pos, _target_color(u, e, 1.0))
 				"carrera":
-					for t in reachable(selected, DASH_RANGE):
-						if t != selected.pos:
-							_add_marker(t, Color(0.3, 0.9, 0.9, 0.3))
+					region_color = Color(0.30, 0.90, 0.90)
+					region = reachable(u, DASH_RANGE)
+					region.erase(u.pos)
 				"botiquin":
-					for u in units:
-						if u.team == 0 and u.hp < u.max_hp and manhattan(selected.pos, u.pos) <= HEAL_RANGE:
-							_add_marker(u.pos, Color(0.3, 1.0, 0.5, 0.55))
-	if in_bounds(hover) and not (skill_mode and selected != null and selected.skill == "granada"):
-		_add_marker(hover, Color(1, 1, 1, 0.18))
+					for a in units:
+						if a.team == 0 and a.hp < a.max_hp and manhattan(u.pos, a.pos) <= HEAL_RANGE:
+							_add_ring(a.pos, Color(0.30, 1.0, 0.50))
+	_set_region(region, region_color)
+	# Cursor: un aro fino sobre los soldados propios (se pueden elegir) y un punto en el destino de un movimiento
+	if in_bounds(hover) and _can_act():
+		var hu := unit_at(hover)
+		if hu != null and hu.team == 0 and hu != u:
+			_add_ring(hover, Color(1, 1, 1), 0.40, false)
+		elif u != null and hu == null and region.has(hover) and not (skill_mode and u.skill == "granada"):
+			_add_ring(hover, Color(1, 1, 1), 0.26, true)
 
 
 func refresh() -> void:

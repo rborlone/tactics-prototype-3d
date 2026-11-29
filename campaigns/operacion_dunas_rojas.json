@@ -1,0 +1,14 @@
+{
+  "id": "d037b045-5810-4023-9687-b8a69a5438dd",
+  "nombre": "Operación Dunas Rojas",
+  "descripcion": "Una campaña de siete misiones para limpiar el desierto de la columna enemiga: de una escaramuza en las dunas hasta el último bastión. Cada victoria desbloquea la siguiente.",
+  "misiones": [
+    "8d102543-b955-4196-89ee-ddbcfc2d0456",
+    "337d810d-c645-4311-a8a4-da3cb3e26f0c",
+    "02f58d98-dea0-42fe-9c85-21ccc59a29d1",
+    "a00253ec-be9b-4027-8259-fb3e4d2a1184",
+    "19cdc8ce-5ecc-431a-988b-6251a6119b96",
+    "39edb5dd-0200-44c0-8c38-97684f81ab05",
+    "f98fa92c-4198-446d-8e67-1c2f4e71a8ef"
+  ]
+}
