@@ -83,3 +83,26 @@ rust and scorch marks. Hands empty, no weapon.
 - Cada clase distinta es una generación distinta, y el estilo entre ellas puede no coincidir.
 - Mixamo puede rechazar mallas con extremidades pegadas al cuerpo.
 - Revisar los **términos de uso comercial** de cada herramienta si el juego se va a publicar.
+
+## Animaciones extra (`tools/add_soldier_anims.py`)
+
+Los soldados salen de `rig_ai_soldier.py` con `idle`, `run`, `shoot` y `die`. El resto se añade
+reimportando el GLB ya rigeado (no hace falta el modelo crudo de TRELLIS):
+
+```
+blender --background --python tools/add_soldier_anims.py -- entrada.glb salida.glb [carpeta_preview]
+```
+
+Es idempotente (se puede repetir sobre un GLB que ya las tenga) y usa 30 fps, igual que el rig.
+
+| Animación | Cuándo la usa el juego |
+|---|---|
+| `crouch` (bucle) | Soldado con cobertura contigua; se gira hacia ella |
+| `cover_shoot` | Dispara desde la cobertura: se asoma, el fogonazo sale a los 0,27 s y se agacha |
+| `hit` / `crouch_hit` | Recibe un impacto (de pie / agachado), con destello rojo y empujón |
+| `throw` | Lanzar granada (la granada sale a los 0,33 s) |
+| `watch` (bucle) | En Vigilancia, si no está en cobertura |
+| `idle_hurt` (bucle) | Con un tercio de la vida o menos |
+| `die` / `die_fwd` / `die_side` | Muerte según el ángulo del golpe: de frente, por la espalda, de costado |
+
+Prioridad de postura en reposo: cobertura > Vigilancia > herido > de pie (`_stance` en `main.gd`).

@@ -144,7 +144,11 @@ const SCENARIOS := {
 		"fog": Color(0.03, 0.05, 0.11), "fog_density": 0.020, "exposure": 1.2, "saturation": 1.0, "rocas": 1.0, "chatarra": 1},
 }
 const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ... floor_3.png
-const LOOPING_ANIMS: Array[String] = ["idle", "run"]
+const LOOPING_ANIMS: Array[String] = ["idle", "run", "crouch", "watch", "idle_hurt"]
+## Animaciones que no se interrumpen al refrescar la postura (al terminar, vuelve a la postura de reposo).
+const ACTION_ANIMS: Array[String] = ["run", "hit", "crouch_hit", "shoot", "cover_shoot", "throw"]
+const COVER_PEEK_DELAY := 0.27  # segundos hasta el disparo en "cover_shoot" (el fogonazo coincide con el retroceso)
+const THROW_RELEASE_DELAY := 0.33  # segundos hasta que la granada sale de la mano en "throw"
 const CLASS_SCALE := {
 	"Pesado": Vector3(1.12, 1.0, 1.12),
 	"Francotirador": Vector3(0.95, 1.05, 0.95),
@@ -235,6 +239,8 @@ var enemy_spawns: Array[Vector2i] = []
 var player_yaw := -90.0
 var enemy_yaw := 90.0
 var board_root: Node3D
+var _blood_material: StandardMaterial3D
+var corpse_root: Node3D  # cuerpos y manchas de sangre (se limpian con el tablero)
 var sun_light: DirectionalLight3D
 var fill_light: DirectionalLight3D
 var cam_max := 30.0
@@ -516,6 +522,8 @@ func _build_board() -> void:
 	board_root.add_child(cover_root)
 	markers = Node3D.new()
 	board_root.add_child(markers)
+	corpse_root = Node3D.new()
+	board_root.add_child(corpse_root)
 	region_root = Node3D.new()
 	board_root.add_child(region_root)
 	region_key = ""
@@ -993,8 +1001,87 @@ func _play(u: Unit, anim_name: String, blend: float = 0.12) -> void:
 	if u.anim == null or not is_instance_valid(u.anim) or not u.anim.has_animation(anim_name):
 		return
 	u.anim.play(anim_name, blend)
-	if anim_name == "shoot" and u.anim.has_animation("idle"):
-		u.anim.queue("idle")
+
+
+## Dirección (en casillas) de la cobertura contigua más alta, o (0, 0) si no hay.
+func _cover_dir(u: Unit) -> Vector2i:
+	var best := Vector2i.ZERO
+	var best_lv := 0
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var lv: int = cover.get(u.pos + d, 0)
+		if lv > best_lv:
+			best_lv = lv
+			best = d
+	return best
+
+
+## Postura de reposo según el estado: agachado en cobertura > vigilancia > herido > de pie.
+func _stance(u: Unit) -> String:
+	if _cover_dir(u) != Vector2i.ZERO:
+		return "crouch"
+	if u.watch:
+		return "watch"
+	if u.hp * 3 <= u.max_hp:
+		return "idle_hurt"
+	return "idle"
+
+
+## Pasa a la postura de reposo que toca, sin cortar una acción en curso (salvo force).
+func _settle(u: Unit, blend: float = 0.3, force: bool = false) -> void:
+	if u.anim == null or not is_instance_valid(u.anim) or not units.has(u):
+		return
+	var cur := u.anim.current_animation
+	if not force and u.anim.is_playing() and ACTION_ANIMS.has(cur):
+		return
+	var want := _stance(u)
+	if not u.anim.has_animation(want):
+		want = "idle"
+	if cur == want and u.anim.is_playing():
+		return
+	u.anim.play(want, blend)
+
+
+## Gira al soldado hacia la cobertura contigua (como quien se resguarda tras ella).
+func _face_cover(u: Unit, instant: bool = false) -> void:
+	var d := _cover_dir(u)
+	if d == Vector2i.ZERO or u.node == null:
+		return
+	var yaw := atan2(-float(d.x), -float(d.y))  # el frente del modelo es -Z
+	if instant:
+		u.node.rotation.y = yaw
+		return
+	var tw := create_tween()
+	tw.tween_property(u.node, "rotation:y", u.node.rotation.y + angle_difference(u.node.rotation.y, yaw), 0.25)
+
+
+## Reacción al impacto: sacudida, pequeño empujón alejándose del tirador y destello rojo.
+func _react_hit(tgt: Unit, from: Vector3) -> void:
+	_flash_unit(tgt)
+	_blood_burst(tgt.node.global_position + Vector3(0, 1.0, 0), _away(tgt, from), 14, 0.8)
+	if tgt.model == null:
+		return
+	var away := tgt.node.global_position - from
+	away.y = 0.0
+	if away.length() > 0.01:
+		var local := tgt.node.global_transform.basis.inverse() * (away.normalized() * 0.14)
+		var tw := create_tween()
+		tw.tween_property(tgt.model, "position", local, 0.06)
+		tw.tween_property(tgt.model, "position", Vector3.ZERO, 0.22)
+	if tgt.anim != null and tgt.anim.has_animation("hit"):
+		_play(tgt, "crouch_hit" if _stance(tgt) == "crouch" else "hit", 0.04)
+
+
+func _flash_unit(u: Unit) -> void:
+	if u.model == null:
+		return
+	var overlay := _glow_mat(Color(1.0, 0.15, 0.1), 0.55)
+	var meshes := u.model.find_children("*", "MeshInstance3D", true, false)
+	for m: MeshInstance3D in meshes:
+		m.material_overlay = overlay
+	await get_tree().create_timer(0.12, false).timeout
+	for m: MeshInstance3D in meshes:
+		if is_instance_valid(m):
+			m.material_overlay = null
 
 
 func _muzzle_flash(u: Unit) -> void:
@@ -1074,6 +1161,7 @@ func _spawn_node(u: Unit) -> void:
 	add_child(n)
 	u.node = n
 	u.label = lb
+	_face_cover(u, true)
 
 
 func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
@@ -1099,8 +1187,10 @@ func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
 	for an in LOOPING_ANIMS:
 		if ap.has_animation(an):
 			ap.get_animation(an).loop_mode = Animation.LOOP_LINEAR
-	if ap.has_animation("idle"):
-		ap.play("idle")
+	ap.animation_finished.connect(func(_n: StringName) -> void: _settle(u, 0.25, true))
+	var start := _stance(u)
+	if ap.has_animation(start):
+		ap.play(start)
 		ap.seek(randf() * ap.current_animation_length, true)  # que no respiren todos a la vez
 
 
@@ -2161,6 +2251,9 @@ func _show_menu() -> void:
 	for u in units:
 		u.node.queue_free()
 	units.clear()
+	if corpse_root != null:
+		for c in corpse_root.get_children():
+			c.queue_free()
 	selected = null
 	skill_mode = false
 	action_mode = ""
@@ -2429,7 +2522,8 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 				_check_end()
 		if not units.has(u):
 			return
-	_play(u, "idle")
+	_face_cover(u)
+	_settle(u, 0.2, true)
 	refresh()
 
 
@@ -2477,9 +2571,17 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 	if not hit:
 		to += Vector3(randf_range(-0.8, 0.8), randf_range(-0.3, 0.5), randf_range(-0.8, 0.8))
 	# Retroceso del arma, fogonazo en la boca del cañón y proyectil desde ahí.
-	_play(att, "shoot", 0.05)
+	var delay := 0.08
+	if att.anim != null and att.anim.current_animation == "cover_shoot" and att.anim.is_playing() \
+			and att.anim.current_animation_position > 0.15:
+		delay = 0.1  # ráfaga: ya está asomado, no se vuelve a agachar entre disparos
+	elif _stance(att) == "crouch" and att.anim != null and att.anim.has_animation("cover_shoot"):
+		_play(att, "cover_shoot", 0.12)
+		delay = COVER_PEEK_DELAY
+	else:
+		_play(att, "shoot", 0.05)
 	if att.anim != null:
-		await get_tree().create_timer(0.08, false).timeout
+		await get_tree().create_timer(delay, false).timeout
 	if not units.has(att):
 		return 0  # murió en vigilancia mientras apuntaba
 	_muzzle_flash(att)
@@ -2495,13 +2597,18 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 	message = "%s acierta a %s (%d%%): -%d HP." % [att.uname, tgt.uname, chance, dmg]
 	_log(message, att.team)
 	_float_text(tgt.node.position + Vector3(0, 2.3, 0), "-%d" % dmg, Color(1, 0.3, 0.3))
-	var punch := create_tween()
-	punch.tween_property(tgt.node, "scale", Vector3(1.2, 1.2, 1.2), 0.07)
-	punch.tween_property(tgt.node, "scale", Vector3.ONE, 0.1)
-	await punch.finished
+	if tgt.hp > 0:
+		_react_hit(tgt, att.node.global_position)
+	if tgt.model != null and tgt.anim != null:
+		await get_tree().create_timer(0.17, false).timeout
+	else:
+		var punch := create_tween()
+		punch.tween_property(tgt.node, "scale", Vector3(1.2, 1.2, 1.2), 0.07)
+		punch.tween_property(tgt.node, "scale", Vector3.ONE, 0.1)
+		await punch.finished
 	if tgt.hp <= 0:
 		st["kills"] += 1
-		await _kill(tgt)
+		await _kill(tgt, att.node.global_position)
 		return 2
 	return 1
 
@@ -2544,6 +2651,9 @@ func do_grenade(att: Unit, tile: Vector2i) -> void:
 	att.ap -= 1
 	_face(att, tile)
 	var center := _tile_to_world(tile)
+	if att.anim != null and att.anim.has_animation("throw"):
+		_play(att, "throw", 0.1)
+		await get_tree().create_timer(THROW_RELEASE_DELAY, false).timeout
 	await _fly(att.node.position + Vector3(0, 1.0, 0), center + Vector3(0, 0.3, 0), 0.12, Color(0.4, 1.0, 0.4), 0.4)
 	var ex := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -2566,11 +2676,13 @@ func do_grenade(att: Unit, tile: Vector2i) -> void:
 		v.hp -= 3
 		names.append(v.uname)
 		_float_text(v.node.position + Vector3(0, 2.3, 0), "-3", Color(1, 0.5, 0.2))
+		if v.hp > 0:
+			_react_hit(v, center)
 	for v: Unit in victims:
 		if v.hp <= 0:
 			if v.team != att.team:
 				stats[att.team]["kills"] += 1
-			await _kill(v)
+			await _kill(v, center)
 	message = "%s lanza una granada: %s." % [att.uname, ", ".join(names) if not names.is_empty() else "sin víctimas"]
 	_log(message, att.team)
 	refresh()
@@ -2589,7 +2701,123 @@ func do_heal(healer: Unit, ally: Unit) -> void:
 	refresh()
 
 
-func _kill(u: Unit) -> void:
+## Dirección en que sale despedida la sangre: lejos de donde viene el golpe.
+func _away(u: Unit, from: Vector3) -> Vector3:
+	var d := Vector3(0, 0, 1)
+	if from != Vector3.INF:
+		d = u.node.global_position - from
+		d.y = 0.0
+		d = d.normalized() if d.length() > 0.01 else Vector3(0, 0, 1)
+	return d
+
+
+func _blood_mat() -> StandardMaterial3D:
+	if _blood_material == null:
+		_blood_material = StandardMaterial3D.new()
+		_blood_material.albedo_color = Color(0.45, 0.02, 0.02)
+		_blood_material.roughness = 0.9
+		_blood_material.metallic_specular = 0.0
+	return _blood_material
+
+
+## Salpicadura de gotas rojas (partículas) y manchas en el suelo.
+func _blood_burst(pos: Vector3, dir: Vector3, amount: int, power: float = 1.0) -> void:
+	var p := CPUParticles3D.new()
+	var drop := SphereMesh.new()
+	drop.radius = 0.016
+	drop.height = 0.032
+	drop.radial_segments = 6
+	drop.rings = 3
+	drop.material = _blood_mat()
+	p.mesh = drop
+	p.amount = amount
+	p.lifetime = 0.8
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.direction = (dir + Vector3(0, 0.55, 0)).normalized()
+	p.spread = 38.0
+	p.initial_velocity_min = 1.8 * power
+	p.initial_velocity_max = 4.6 * power
+	p.gravity = Vector3(0, -11.0, 0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.5
+	p.position = pos
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.2, false).timeout.connect(p.queue_free)
+	# Gotas que quedan en el suelo, en la dirección de salida.
+	var floor_pos := Vector3(pos.x, 0.0, pos.z)
+	for i in maxi(2, int(amount / 8.0)):
+		var r := randf_range(0.25, 1.1) * power
+		var side := Vector3(-dir.z, 0, dir.x) * randf_range(-0.45, 0.45)
+		_blood_spot(floor_pos + dir * r + side, randf_range(0.05, 0.16) * power)
+
+
+func _blood_spot(pos: Vector3, radius: float) -> void:
+	if corpse_root == null:
+		return
+	var m := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = 0.005
+	cyl.radial_segments = 10
+	cyl.rings = 1
+	cyl.material = _blood_mat()
+	m.mesh = cyl
+	m.position = Vector3(pos.x, 0.025, pos.z)
+	m.scale = Vector3(randf_range(0.8, 1.4), 1.0, randf_range(0.8, 1.4))
+	m.rotation.y = randf() * TAU
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	corpse_root.add_child(m)
+
+
+## Charco bajo el cuerpo caído; crece mientras termina la animación de muerte.
+func _blood_pool(u: Unit, death: String, length: float) -> void:
+	var b := u.node.global_transform.basis
+	var off := Vector3.ZERO
+	match death:
+		"die":
+			off = b.z * 0.55  # cae hacia atrás
+		"die_fwd":
+			off = -b.z * 0.55
+		_:
+			off = b.x * 0.15
+	var m := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.5
+	cyl.bottom_radius = 0.5
+	cyl.height = 0.006
+	cyl.radial_segments = 20
+	cyl.rings = 1
+	cyl.material = _blood_mat()
+	m.mesh = cyl
+	m.position = Vector3(u.node.global_position.x + off.x, 0.03, u.node.global_position.z + off.z)
+	m.rotation.y = randf() * TAU
+	m.scale = Vector3(0.05, 1.0, 0.05)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	corpse_root.add_child(m)
+	var tw := create_tween()
+	tw.tween_interval(length * 0.4)
+	tw.tween_property(m, "scale", Vector3(randf_range(0.9, 1.25), 1.0, randf_range(0.8, 1.1)), 2.2) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+## Animación de muerte según de dónde viene el golpe: de frente cae hacia atrás, por la espalda
+## de bruces y de costado gira y cae de lado.
+func _death_anim(u: Unit, from: Vector3) -> String:
+	if from == Vector3.INF or u.anim == null:
+		return "die"
+	var d := from - u.node.global_position
+	d.y = 0.0
+	if d.length() < 0.01:
+		return "die"
+	var dot := (-u.node.global_transform.basis.z).dot(d.normalized())
+	var want := "die" if dot > 0.35 else ("die_fwd" if dot < -0.35 else "die_side")
+	return want if u.anim.has_animation(want) else "die"
+
+
+func _kill(u: Unit, from: Vector3 = Vector3.INF) -> void:
 	units.erase(u)
 	_log("%s eliminado." % u.uname, 1 - u.team)
 	if u == selected:
@@ -2597,13 +2825,17 @@ func _kill(u: Unit) -> void:
 	if u.anim != null and u.anim.has_animation("die"):
 		# Cae con la animación, se queda un momento en el suelo y se hunde sin bloquear el juego.
 		u.label.visible = false
-		u.anim.play("die", 0.05)
-		await get_tree().create_timer(0.9, false).timeout
-		var sink := create_tween()
-		sink.tween_interval(0.6)
-		sink.tween_property(u.node, "position:y", -0.6, 0.5)
-		sink.tween_callback(u.node.queue_free)
+		var death := _death_anim(u, from)
+		u.anim.play(death, 0.05)
+		_blood_burst(u.node.global_position + Vector3(0, 1.0, 0), _away(u, from), 34, 1.25)
+		_flash_unit(u)
+		# El cuerpo se queda en el suelo, con un charco que se va extendiendo.
+		var length := u.anim.get_animation(death).length
+		u.node.reparent(corpse_root, true)
+		_blood_pool(u, death, length)
+		await get_tree().create_timer(length * 0.95, false).timeout
 		return
+	_blood_burst(u.node.global_position + Vector3(0, 0.8, 0), _away(u, from), 20, 1.0)
 	var tw := create_tween()
 	tw.tween_property(u.node, "scale", Vector3(0.01, 0.01, 0.01), 0.3)
 	await tw.finished
@@ -4225,6 +4457,7 @@ func _refresh_markers() -> void:
 func refresh() -> void:
 	_refresh_markers()
 	for u in units:
+		_settle(u)
 		if u.team == 0:
 			u.label.text = "%s\nHP %d/%d  AP %d%s" % [u.uname, u.hp, u.max_hp, u.ap, "\n[VIGILANCIA]" if u.watch else ""]
 			u.label.modulate = Color(0.6, 0.85, 1.0)
