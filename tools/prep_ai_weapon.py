@@ -4,7 +4,11 @@ Uso:
     blender --background --python tools/prep_ai_weapon.py -- <entrada.glb> <salida.glb> <largo_m> <grip_frac> [<carpeta_preview>]
 
 Entrada: un arma vista de costado con el cañón hacia la DERECHA de la imagen (así se piden las
-imágenes de referencia). TRELLIS la entrega con el cañón hacia +X de Blender y la parte superior en +Z.
+imágenes de referencia). TRELLIS la entrega con la parte superior en +Z, pero el cañón puede quedar a lo largo
+de X o de Y, hacia cualquiera de los dos lados: la orientación se detecta sola (el extremo del cañón es
+el más fino) y el arma se gira para dejar el cañón hacia +Y.
+Si TRELLIS alucina una segunda copia del arma girada 90° (modelo "en cruz", se nota porque el ancho es casi
+igual que el largo), no hay arreglo limpio: hay que regenerar con otra semilla o con otra imagen.
 Salida: cañón hacia +Y (= -Z en Godot, el "frente" del juego), escalada a <largo_m> metros de largo,
 con el origen en el punto de agarre (a <grip_frac> del largo contando desde la culata, y a
 GRIP_Z_FRAC de la altura) y un Empty "Muzzle" en la boca del cañón (láser, fogonazo y proyectiles).
@@ -20,7 +24,7 @@ ARGS = sys.argv[sys.argv.index("--") + 1:]
 SRC, OUT = ARGS[0], ARGS[1]
 LENGTH = float(ARGS[2])
 GRIP_FRAC = float(ARGS[3])
-PREVIEW_DIR = ARGS[4] if len(ARGS) > 4 else None
+PREVIEW_DIR = ARGS[4] if len(ARGS) > 4 and ARGS[4] != "-" else None
 GRIP_Z_FRAC = 0.40  # altura del agarre sobre la base del arma (la empuñadura cuelga por debajo)
 
 
@@ -43,7 +47,28 @@ def main():
     me = obj.data
     me.transform(obj.matrix_world)
     obj.matrix_world = Matrix.Identity(4)
-    me.transform(Matrix.Rotation(math.radians(90), 4, "Z"))  # cañón: +X -> +Y
+    # Orientación automática: el cañón va por el eje horizontal más largo y su extremo es el más fino.
+    co = [v.co.copy() for v in me.vertices]
+    ext_x = max(c.x for c in co) - min(c.x for c in co)
+    ext_y = max(c.y for c in co) - min(c.y for c in co)
+    use_x = ext_x > ext_y
+    key = (lambda c: c.x) if use_x else (lambda c: c.y)
+    lo, hi = min(key(c) for c in co), max(key(c) for c in co)
+    span = hi - lo
+
+    def height_at(a, b):
+        sel = [c.z for c in co if a <= key(c) <= b]
+        return (max(sel) - min(sel)) if sel else 0.0
+    h_lo, h_hi = height_at(lo, lo + 0.12 * span), height_at(hi - 0.12 * span, hi)
+    front_is_hi = h_hi <= h_lo  # el cañón (más fino) queda en el extremo alto
+    if use_x:
+        angle = 90 if front_is_hi else -90
+    else:
+        angle = 0 if front_is_hi else 180
+    print("ORIENTACIÓN: eje %s, cañón en el extremo %s (alto %.3f vs %.3f) -> giro %d°" % (
+        "X" if use_x else "Y", "alto" if front_is_hi else "bajo", h_hi, h_lo, angle))
+    if angle:
+        me.transform(Matrix.Rotation(math.radians(angle), 4, "Z"))
 
     ys = [v.co.y for v in me.vertices]
     ymin, ymax = min(ys), max(ys)

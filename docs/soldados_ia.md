@@ -106,3 +106,21 @@ Es idempotente (se puede repetir sobre un GLB que ya las tenga) y usa 30 fps, ig
 | `die` / `die_fwd` / `die_side` | Muerte según el ángulo del golpe: de frente, por la espalda, de costado |
 
 Prioridad de postura en reposo: cobertura > Vigilancia > herido > de pie (`_stance` en `main.gd`).
+
+## Armas realistas con IA
+
+Flujo por arma (la imagen de referencia va en `assets/external/ref/weapons/`, que no se versiona):
+
+1. **Imagen:** `tools/ai_gen_weapons.py` genera candidatas con FLUX (cañón a la derecha, fondo liso, vista de costado).
+2. **3D:** `tools/ai_image_to_3d.py <imagen> <salida.glb>` las convierte con TRELLIS (Space público de Hugging Face).
+   El plan gratuito de ZeroGPU da **una generación al día por identidad** (con token y sin token cuentan aparte);
+   al agotarse dice "exceeded your ZeroGPU quota ... try again in 23:xx".
+3. **Preparar:** `tools/prep_ai_weapon.py` (o `tools/prep_all_weapons.sh` para todas) orienta el arma (el cañón se detecta
+   solo, porque TRELLIS lo deja a veces hacia -Y y a veces hacia +X), la escala, pone el origen en el agarre y crea el
+   punto `Muzzle`. Deja `assets/models/ai_weapon_<arma>.glb`, que el juego prefiere al modelo low-poly.
+4. **Revisar a ojo**: TRELLIS puede alucinar un modelo "en cruz" (dos copias del arma giradas 90°). Se nota porque en
+   la vista superior sale una cruz y el ancho ≈ el largo. No tiene arreglo limpio: regenerar con otra imagen o semilla.
+
+Estado: Lancer listo (`lancer_7`). Pendientes: `escopeta_8`, `longshot_7`, `hammerburst_7` y la pistola
+(`pistola_21`, `pistola_22`, `pistola_24`; `pistola_23` salió en cruz). Guardar los crudos en
+`assets/external/raw_weapons/<arma>.glb` y ejecutar `tools/prep_all_weapons.sh`.

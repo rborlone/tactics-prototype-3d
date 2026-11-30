@@ -136,6 +136,8 @@ Las habilidades tienen enfriamiento de 2 a 3 turnos. Las armas modifican las est
 | **Hammerburst** | +10 | −1 | +2 | 0 | Fusil de precisión |
 | **Pistola** | +15 | +1 | −3 | +1 | Ligera y precisa |
 
+Los modelos 3D de las armas son low-poly, salvo el **Lancer**, que ya tiene versión realista generada con IA. El juego usa automáticamente `assets/models/ai_weapon_<arma>.glb` cuando existe. El disparo es una bala trazadora diminuta con estela y fogonazo, y la escopeta lanza varios perdigones.
+
 ### Dificultad
 
 | Nivel | Enemigos | Comportamiento |
@@ -192,7 +194,8 @@ Se ignoran en git: `.godot/`, `assets/realistic/` (se descarga) y `assets/extern
 | `tools/add_soldier_anims.py` | Añade al soldado ya rigeado las animaciones de cobertura, impacto, granada, vigilancia, herido y muertes |
 | `tools/ai_gen_image.py`, `ai_gen_weapons.py` | Generación de imágenes de referencia |
 | `tools/ai_image_to_3d.py` | Conversión de imagen a modelo 3D con TRELLIS |
-| `tools/prep_ai_weapon.py` | Preparación de armas generadas con IA |
+| `tools/prep_ai_weapon.py` | Prepara un arma generada con IA (orienta el cañón solo, escala, punto de agarre y boca del cañón) |
+| `tools/prep_all_weapons.sh` | Prepara en lote todas las armas crudas de una carpeta |
 
 Los modelos de los soldados se generaron con IA (imagen con FLUX y conversión a 3D con TRELLIS, mediante Spaces públicos de Hugging Face) y se riguearon con un esqueleto propio. El detalle del proceso y de las animaciones está en [`docs/soldados_ia.md`](docs/soldados_ia.md).
 
@@ -214,7 +217,7 @@ blender --background --python tools/add_soldier_anims.py -- entrada.glb salida.g
 ## Hoja de ruta
 
 - [ ] Movimiento libre sin casillas, al estilo *Gears Tactics*, con cobertura geométrica por ángulo de disparo.
-- [ ] Armas realistas generadas con IA (referencias ya elegidas; falta la conversión a 3D).
+- [ ] Armas realistas generadas con IA: Lancer listo; faltan Escopeta, Longshot, Hammerburst y Pistola (limitadas por la cuota diaria de Hugging Face).
 - [ ] Objetivos de misión distintos a eliminar enemigos.
 - [ ] Escenarios nuevos: nieve, selva y ciudad.
 - [ ] Guardar y cargar partida.

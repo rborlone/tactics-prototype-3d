@@ -147,6 +147,14 @@ const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ...
 const LOOPING_ANIMS: Array[String] = ["idle", "run", "crouch", "watch", "idle_hurt"]
 ## Animaciones que no se interrumpen al refrescar la postura (al terminar, vuelve a la postura de reposo).
 const ACTION_ANIMS: Array[String] = ["run", "hit", "crouch_hit", "shoot", "cover_shoot", "throw"]
+## Efectos del disparo por arma: largo y grosor del trazador (m), velocidad (m/s), perdigones y color.
+const WEAPON_FX := {
+	"Lancer": {"len": 0.45, "r": 0.016, "speed": 85.0, "pellets": 1, "color": Color(1.0, 0.82, 0.35)},
+	"Escopeta": {"len": 0.22, "r": 0.011, "speed": 70.0, "pellets": 6, "color": Color(1.0, 0.7, 0.3)},
+	"Longshot": {"len": 0.70, "r": 0.020, "speed": 150.0, "pellets": 1, "color": Color(1.0, 0.95, 0.7)},
+	"Hammerburst": {"len": 0.42, "r": 0.015, "speed": 95.0, "pellets": 1, "color": Color(1.0, 0.78, 0.3)},
+	"Pistola": {"len": 0.30, "r": 0.013, "speed": 70.0, "pellets": 1, "color": Color(1.0, 0.8, 0.4)},
+}
 const COVER_PEEK_DELAY := 0.27  # segundos hasta el disparo en "cover_shoot" (el fogonazo coincide con el retroceso)
 const THROW_RELEASE_DELAY := 0.33  # segundos hasta que la granada sale de la mano en "throw"
 const CLASS_SCALE := {
@@ -1084,18 +1092,180 @@ func _flash_unit(u: Unit) -> void:
 			m.material_overlay = null
 
 
-func _muzzle_flash(u: Unit) -> void:
-	var flash := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.16
-	sm.height = 0.32
-	flash.mesh = sm
-	flash.material_override = _glow_mat(Color(1.0, 0.8, 0.3), 0.85)
-	flash.position = _muzzle(u)
-	add_child(flash)
+## Fogonazo: un cono corto de fuego en la dirección del tiro y un destello de luz que alumbra el entorno.
+func _muzzle_flash(u: Unit, dir: Vector3 = Vector3.ZERO) -> void:
+	var pos := _muzzle(u)
+	if dir == Vector3.ZERO:
+		dir = -u.node.global_transform.basis.z
+	var fx: Dictionary = WEAPON_FX.get(u.weapon, WEAPON_FX["Lancer"])
+	var root := Node3D.new()
+	root.position = pos
+	root.basis = Basis.looking_at(dir, Vector3.UP)
+	add_child(root)
+	for k in 2:  # cono exterior (naranja) e interior (blanco caliente)
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.0
+		cm.bottom_radius = 0.05 if k == 0 else 0.028
+		cm.height = 0.30 if k == 0 else 0.20
+		cm.radial_segments = 8
+		cm.rings = 1
+		cone.mesh = cm
+		cone.material_override = _tracer_mat(fx["color"] if k == 0 else Color(1, 1, 0.9), 0.9, 3.0)
+		cone.basis = Basis(Vector3.RIGHT, -PI / 2.0)  # la punta apunta hacia -Z (el frente)
+		cone.position = Vector3(0, 0, -cm.height / 2.0)
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(cone)
+	root.rotate_object_local(Vector3(0, 0, 1), randf() * TAU)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.75, 0.4)
+	light.light_energy = 2.2
+	light.omni_range = 3.5
+	light.shadow_enabled = false
+	root.add_child(light)
 	var tw := create_tween()
-	tw.tween_property(flash, "scale", Vector3(0.2, 0.2, 0.2), 0.09)
-	tw.tween_callback(flash.queue_free)
+	tw.tween_property(root, "scale", Vector3(0.35, 0.35, 0.6), 0.07)
+	tw.parallel().tween_property(light, "light_energy", 0.0, 0.07)
+	tw.tween_callback(root.queue_free)
+
+
+func _tracer_mat(color: Color, alpha: float, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(color.r, color.g, color.b, alpha)
+	m.emission_enabled = true
+	m.emission = color
+	m.emission_energy_multiplier = energy
+	if alpha < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	return m
+
+
+## Una bala trazadora: núcleo diminuto muy brillante y una estela fina que se alarga tras ella.
+func _bullet(from: Vector3, to: Vector3, fx: Dictionary, jitter: float = 0.0) -> void:
+	var dist := from.distance_to(to)
+	if dist < 0.05:
+		return
+	var dir := (to - from).normalized()
+	var root := Node3D.new()
+	root.position = from
+	root.basis = Basis.looking_at(dir, Vector3.UP)
+	add_child(root)
+	var core := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = fx["r"]
+	cm.bottom_radius = fx["r"]
+	cm.height = fx["len"]
+	cm.radial_segments = 6
+	cm.rings = 1
+	core.mesh = cm
+	core.material_override = _tracer_mat(Color(1.0, 0.97, 0.8), 1.0, 5.0)
+	core.basis = Basis(Vector3.RIGHT, PI / 2.0)
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(core)
+	# Estela: cilindro de 1 m de largo que nace en la bala y se extiende hacia atrás.
+	var trail_pivot := Node3D.new()
+	root.add_child(trail_pivot)
+	var trail := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = fx["r"] * 0.45
+	tm.bottom_radius = fx["r"] * 0.45
+	tm.height = 1.0
+	tm.radial_segments = 5
+	tm.rings = 1
+	trail.mesh = tm
+	trail.material_override = _tracer_mat(fx["color"], 0.45, 2.5)
+	trail.basis = Basis(Vector3.RIGHT, PI / 2.0)
+	trail.position = Vector3(0, 0, 0.5)  # hacia atrás (+Z local)
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trail_pivot.add_child(trail)
+	trail_pivot.scale = Vector3(1, 1, 0.05)
+	var t := clampf(dist / float(fx["speed"]), 0.035, 0.25)
+	var tw := create_tween()
+	tw.tween_property(root, "position", to, t)
+	tw.parallel().tween_property(trail_pivot, "scale:z", minf(1.6, dist * 0.6), t * 0.6)
+	await tw.finished
+	# Al llegar, la estela se desvanece rápido.
+	var fade := create_tween()
+	fade.tween_property(trail_pivot, "scale:z", 0.02, 0.06)
+	fade.parallel().tween_property(core, "scale", Vector3(0.1, 0.1, 0.1), 0.02)
+	fade.tween_callback(root.queue_free)
+
+
+## Chispas del rebote de una bala que falla y da en el suelo.
+func _spark_burst(pos: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	var m := SphereMesh.new()
+	m.radius = 0.012
+	m.height = 0.024
+	m.radial_segments = 5
+	m.rings = 2
+	m.material = _tracer_mat(Color(1.0, 0.8, 0.3), 1.0, 4.0)
+	p.mesh = m
+	p.amount = 9
+	p.lifetime = 0.35
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.direction = Vector3.UP
+	p.spread = 55.0
+	p.initial_velocity_min = 1.2
+	p.initial_velocity_max = 3.2
+	p.gravity = Vector3(0, -10.0, 0)
+	p.position = pos
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(0.6, false).timeout.connect(p.queue_free)
+	var dust := CPUParticles3D.new()  # polvo que levanta el impacto
+	var dm := SphereMesh.new()
+	dm.radius = 0.06
+	dm.height = 0.12
+	dm.radial_segments = 6
+	dm.rings = 3
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.62, 0.5, 0.38, 0.5)
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.material = dmat
+	dust.mesh = dm
+	dust.amount = 5
+	dust.lifetime = 0.55
+	dust.one_shot = true
+	dust.explosiveness = 1.0
+	dust.direction = Vector3.UP
+	dust.spread = 40.0
+	dust.initial_velocity_min = 0.4
+	dust.initial_velocity_max = 1.0
+	dust.gravity = Vector3(0, 0.3, 0)
+	dust.scale_amount_min = 0.7
+	dust.scale_amount_max = 1.6
+	dust.position = pos
+	add_child(dust)
+	dust.emitting = true
+	get_tree().create_timer(0.9, false).timeout.connect(dust.queue_free)
+
+
+## Dispara el proyectil del arma de `att` hacia `to` (la escopeta lanza varios perdigones).
+func _fire_projectile(att: Unit, from: Vector3, to: Vector3, hit: bool) -> void:
+	var fx: Dictionary = WEAPON_FX.get(att.weapon, WEAPON_FX["Lancer"])
+	var dir := (to - from).normalized()
+	var pellets: int = fx["pellets"]
+	var last: Callable
+	for i in pellets:
+		var end := to
+		if pellets > 1:
+			end += Vector3(randf_range(-0.35, 0.35), randf_range(-0.3, 0.3), randf_range(-0.35, 0.35))
+		if not hit:
+			end += dir * 2.0
+			end.y = 0.03  # el tiro fallado rebota en el suelo
+		if i == pellets - 1:
+			last = _bullet.bind(from, end, fx)
+		else:
+			_bullet(from, end, fx)
+	await last.call()
+	if not hit:
+		var ground := to + dir * 2.0
+		_spark_burst(Vector3(ground.x, 0.03, ground.z))
 
 
 ## Estadísticas finales de una clase con un arma equipada.
@@ -2584,8 +2754,9 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 		await get_tree().create_timer(delay, false).timeout
 	if not units.has(att):
 		return 0  # murió en vigilancia mientras apuntaba
-	_muzzle_flash(att)
-	await _fly(_muzzle(att), to, 0.08, Color(1.0, 0.85, 0.25), 0.25)
+	var muzzle := _muzzle(att)
+	_muzzle_flash(att, (to - muzzle).normalized())
+	await _fire_projectile(att, muzzle, to, hit)
 	if not hit:
 		message = "%s falla a %s (%d%%)." % [att.uname, tgt.uname, chance]
 		_log(message, att.team)
