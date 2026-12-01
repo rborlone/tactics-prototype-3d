@@ -319,6 +319,7 @@ var end_sub: Label
 var end_stats: RichTextLabel
 var battle_log: Array[Dictionary] = []   # {turn, side (0 tú, 1 enemigo, 2 sistema), text}
 var turn_number := 1
+var turn_banner: CanvasLayer  # aviso de cambio de turno en el centro de la pantalla
 var stats := {}
 var mission_info := {}
 var last_mission := {}
@@ -2659,6 +2660,112 @@ func _start_mission(replay: bool = false) -> void:
 		m["nombre"], W, H, m["escenario"], squad.size(), roster.size(), diff["name"]], 2)
 	_log("— Turno 1 —", 2)
 	refresh()
+	get_tree().create_timer(0.5, false).timeout.connect(func() -> void:
+		if player_turn and not game_over and not in_menu:
+			_show_turn_banner(true))
+
+
+## Aviso de turno: una franja que cruza el centro de la pantalla con "TU TURNO" o "TURNO DEL
+## RIVAL". Entra barriendo, se queda un momento y se desvanece; no bloquea el mouse. Se construye
+## una vez y se reutiliza. Con await, termina cuando el aviso ya se leyó.
+const BANNER_IN := 0.4
+const BANNER_HOLD := 1.4
+const BANNER_OUT := 0.5
+var _banner_tween: Tween
+var _banner_parts := {}
+
+
+func _build_turn_banner() -> void:
+	turn_banner = CanvasLayer.new()
+	turn_banner.layer = 15
+	turn_banner.visible = false
+	add_child(turn_banner)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	turn_banner.add_child(root)
+	# Franja: oscura al centro y transparente hacia los lados, con dos filetes del color del bando.
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.02, 0.03, 0.05, 0.0))
+	grad.set_color(1, Color(0.02, 0.03, 0.05, 0.0))
+	grad.add_point(0.5, Color(0.02, 0.03, 0.05, 0.82))
+	grad.add_point(0.25, Color(0.02, 0.03, 0.05, 0.6))
+	grad.add_point(0.75, Color(0.02, 0.03, 0.05, 0.6))
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill_to = Vector2(1, 0)
+	var band := TextureRect.new()
+	band.texture = gt
+	band.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	band.stretch_mode = TextureRect.STRETCH_SCALE
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	band.anchor_right = 1.0
+	band.anchor_top = 0.5
+	band.anchor_bottom = 0.5
+	band.offset_top = -62
+	band.offset_bottom = 62
+	band.pivot_offset = Vector2(0, 62)
+	root.add_child(band)
+	var lines: Array[ColorRect] = []
+	for y in [0, 122]:  # filetes arriba y abajo de la franja
+		var line := ColorRect.new()
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.anchor_left = 0.2
+		line.anchor_right = 0.8
+		line.offset_top = y
+		line.offset_bottom = y + 2
+		band.add_child(line)
+		lines.append(line)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", -4)
+	band.add_child(box)
+	var small := _plabel("", 18, Color(0.85, 0.87, 0.92))
+	small.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(small)
+	var big := _plabel("", 56)
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+	big.add_theme_constant_override("outline_size", 8)
+	box.add_child(big)
+	_banner_parts = {"root": root, "band": band, "lines": lines, "box": box, "small": small, "big": big}
+
+
+func _show_turn_banner(player: bool) -> void:
+	if turn_banner == null:
+		_build_turn_banner()
+	var p := _banner_parts
+	var col := Color(0.45, 0.78, 1.0) if player else Color(1.0, 0.36, 0.30)
+	(p["small"] as Label).text = "TURNO %d" % turn_number
+	(p["big"] as Label).text = "TU TURNO" if player else "TURNO DEL RIVAL"
+	(p["big"] as Label).add_theme_color_override("font_color", col)
+	for line: ColorRect in p["lines"]:
+		line.color = Color(col.r, col.g, col.b, 0.85)
+	var root: Control = p["root"]
+	var band: Control = p["band"]
+	var box: Control = p["box"]
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	root.modulate.a = 1.0
+	band.scale = Vector2(1, 0.0)
+	box.modulate.a = 0.0
+	box.position.x = -80.0 if player else 80.0
+	turn_banner.visible = true
+	# Animación: la franja se abre, el texto entra deslizándose, pausa y se desvanece.
+	var tw := create_tween()
+	_banner_tween = tw
+	tw.set_ignore_time_scale(true)  # misma duración con cualquier velocidad de animación
+	tw.tween_property(band, "scale", Vector2.ONE, BANNER_IN * 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(box, "modulate:a", 1.0, BANNER_IN).set_delay(0.1)
+	tw.parallel().tween_property(box, "position:x", 0.0, BANNER_IN).set_delay(0.1) \
+			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(BANNER_HOLD)
+	tw.tween_property(root, "modulate:a", 0.0, BANNER_OUT)
+	tw.tween_callback(func() -> void: turn_banner.visible = false)
+	# Quien espera sigue cuando el aviso ya se leyó (sin esperar el desvanecido).
+	await get_tree().create_timer(BANNER_IN + BANNER_HOLD, false, false, true).timeout
 
 
 func _build_camera() -> void:
@@ -3473,6 +3580,8 @@ func end_player_turn() -> void:
 	message = "Turno enemigo..."
 	_log("Turno enemigo.", 2)
 	refresh()
+	audio.play("turn_start", -6.0, 0.78)
+	await _show_turn_banner(false)  # los enemigos actúan cuando ya se leyó el aviso
 	for e in units.filter(func(u: Unit) -> bool: return u.team == 1):
 		if game_over:
 			break
@@ -3494,6 +3603,7 @@ func end_player_turn() -> void:
 	_log("— Turno %d —" % turn_number, 2)
 	message = "Tu turno."
 	refresh()
+	_show_turn_banner(true)
 
 
 func _enemy_act(e: Unit) -> void:
