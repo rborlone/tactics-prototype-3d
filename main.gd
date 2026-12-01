@@ -310,6 +310,9 @@ var last_mission := {}
 var anim_speed_choice := 1
 var show_grid := false  # con el contorno de alcance ya no hace falta la rejilla (se puede activar en Ajustes)
 var cam_speed := 1.0
+var audio: Node  # audio.gd: música, ambiente y efectos
+var music_volume := 0.6
+var sfx_volume := 0.8
 var grid_node: MeshInstance3D
 ## Sobrevive a reload_current_scene(): reiniciar o volver al inicio recarga la escena entera, lo que
 ## cancela con seguridad cualquier animación o turno enemigo en curso.
@@ -328,6 +331,10 @@ var menu_descs: Array[Label] = []
 func _ready() -> void:
 	randomize()
 	_load_settings()
+	audio = preload("res://audio.gd").new()
+	audio.music_volume = music_volume
+	audio.sfx_volume = sfx_volume
+	add_child(audio)
 	campaign_ctx = _persist.get("campaign", "")
 	if _persist.has("squad"):  # tras un reinicio se recuerdan las elecciones del menú
 		squad_choice.assign(_persist["squad"])
@@ -487,6 +494,8 @@ func _load_settings() -> void:
 		anim_speed_choice = clampi(int(cfg.get_value("juego", "velocidad_anim", 1)), 0, ANIM_SPEEDS.size() - 1)
 		show_grid = bool(cfg.get_value("juego", "rejilla", false))
 		cam_speed = clampf(float(cfg.get_value("juego", "camara", 1.0)), 0.5, 2.0)
+		music_volume = clampf(float(cfg.get_value("audio", "musica", 0.6)), 0.0, 1.0)
+		sfx_volume = clampf(float(cfg.get_value("audio", "efectos", 0.8)), 0.0, 1.0)
 
 
 func _save_settings() -> void:
@@ -495,6 +504,8 @@ func _save_settings() -> void:
 	cfg.set_value("juego", "velocidad_anim", anim_speed_choice)
 	cfg.set_value("juego", "rejilla", show_grid)
 	cfg.set_value("juego", "camara", cam_speed)
+	cfg.set_value("audio", "musica", music_volume)
+	cfg.set_value("audio", "efectos", sfx_volume)
 	cfg.save(SETTINGS_PATH)
 
 
@@ -1076,6 +1087,8 @@ func _face_cover(u: Unit, instant: bool = false) -> void:
 ## Reacción al impacto: sacudida, pequeño empujón alejándose del tirador y destello rojo.
 func _react_hit(tgt: Unit, from: Vector3) -> void:
 	_flash_unit(tgt)
+	audio.play_at("hit_body", tgt.node.global_position + Vector3(0, 1.0, 0), -2.0)
+	audio.pain(tgt.node.global_position + Vector3(0, 1.4, 0), _voice_pitch(tgt))
 	_blood_burst(tgt.node.global_position + Vector3(0, 1.0, 0), _away(tgt, from), 14, 0.8)
 	if tgt.model == null:
 		return
@@ -1277,6 +1290,7 @@ func _fire_projectile(att: Unit, from: Vector3, to: Vector3, hit: bool) -> void:
 	if not hit:
 		var ground := to + dir * 2.0
 		_spark_burst(Vector3(ground.x, 0.03, ground.z))
+		audio.play_at("ricochet", Vector3(ground.x, 0.03, ground.z), -4.0)
 
 
 ## Estadísticas finales de una clase con un arma equipada.
@@ -1440,6 +1454,7 @@ func _make_button(text: String, w: float = 200.0) -> Button:
 	b.custom_minimum_size = Vector2(w, 40)
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 16)
+	b.pressed.connect(func() -> void: audio.play("ui_click", -6.0))
 	return b
 
 
@@ -2429,6 +2444,8 @@ func _skirmish_mission() -> Dictionary:
 
 
 func _show_menu() -> void:
+	audio.music("menu")
+	audio.ambient("")
 	for u in units:
 		u.node.queue_free()
 	units.clear()
@@ -2468,6 +2485,8 @@ func _start_mission(replay: bool = false) -> void:
 	_persist["campaign"] = campaign_ctx
 	W = int(m["w"])
 	H = int(m["h"])
+	audio.music("combate")
+	audio.ambient(m["escenario"])
 	mission_diff = int(m["dificultad"])
 	var diff: Dictionary = DIFFICULTY[mission_diff]
 	ai_level = diff["ai"]
@@ -2698,6 +2717,7 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 		if slide and last:
 			if run_dust != null:
 				run_dust.emitting = false
+			audio.play_at("slide", u.node.position, 0.0)
 			_play(u, "slide", 0.06)
 			_slide_dust(u)
 			tw.tween_property(u.node, "position", _tile_to_world(p), SLIDE_TIME) \
@@ -2706,6 +2726,7 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 			# Arranca acelerando y frena al llegar; entre medio, a velocidad constante.
 			var step := tw.tween_property(u.node, "position", _tile_to_world(p),
 					RUN_STEP_TIME * (1.3 if first or last else 1.0))
+			audio.play_at(_step_bank(), u.node.position, -8.0, 1.0, 0.1)
 			if first and last:
 				step.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			elif first:
@@ -2731,6 +2752,18 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 	_face_cover(u)
 	_settle(u, 0.2, true)
 	refresh()
+
+
+## Tono de voz propio de cada soldado (estable durante la partida): más grave el Pesado, más agudo
+## el Explorador y una variación según el nombre, para que no todos suenen igual.
+func _voice_pitch(u: Unit) -> float:
+	var base: float = {"Pesado": 0.9, "Explorador": 1.07, "Francotirador": 1.02}.get(u.cls, 1.0)
+	return base * (0.94 + float(absi(hash(u.uname)) % 13) / 100.0)
+
+
+## Pasos según el suelo: arena y tierra suenan blandos; el concreto, duro.
+func _step_bank() -> String:
+	return "step_soft" if GROUND_DUST.has(current_scenario) else "step_hard"
 
 
 ## Gira al soldado hacia la casilla `p` con suavidad (sin esperar a que termine).
@@ -2860,6 +2893,7 @@ func _shot(att: Unit, tgt: Unit, aim_bonus: int, dmg_bonus: int) -> int:
 		return 0  # murió en vigilancia mientras apuntaba
 	var muzzle := _muzzle(att)
 	_muzzle_flash(att, (to - muzzle).normalized())
+	audio.shot(att.weapon, muzzle)
 	await _fire_projectile(att, muzzle, to, hit)
 	if not hit:
 		message = "%s falla a %s (%d%%)." % [att.uname, tgt.uname, chance]
@@ -2929,7 +2963,9 @@ func do_grenade(att: Unit, tile: Vector2i) -> void:
 	if att.anim != null and att.anim.has_animation("throw"):
 		_play(att, "throw", 0.1)
 		await get_tree().create_timer(THROW_RELEASE_DELAY, false).timeout
+	audio.play_at("throw", att.node.position + Vector3(0, 1.2, 0), -2.0)
 	await _fly(att.node.position + Vector3(0, 1.0, 0), center + Vector3(0, 0.3, 0), 0.12, Color(0.4, 1.0, 0.4), 0.4)
+	audio.play_at("explosion", center, 3.0, 1.0, 0.08)
 	var ex := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = 0.5
@@ -2970,6 +3006,7 @@ func do_heal(healer: Unit, ally: Unit) -> void:
 	ally.hp += amount
 	_face(healer, ally.pos)
 	_float_text(ally.node.position + Vector3(0, 2.3, 0), "+%d" % amount, Color(0.4, 1.0, 0.5))
+	audio.play_at("heal", ally.node.position + Vector3(0, 1.0, 0), -2.0)
 	message = "%s cura %d HP a %s." % [healer.uname, amount, ally.uname]
 	_log(message, healer.team)
 	await get_tree().create_timer(0.4, false).timeout
@@ -3102,6 +3139,11 @@ func _kill(u: Unit, from: Vector3 = Vector3.INF) -> void:
 		u.label.visible = false
 		var death := _death_anim(u, from)
 		u.anim.play(death, 0.05)
+		var at := u.node.global_position + Vector3(0, 1.0, 0)
+		audio.play_at("hit_body", at, 0.0)
+		audio.death_cry(at, _voice_pitch(u))
+		get_tree().create_timer(u.anim.get_animation(death).length * 0.8, false).timeout.connect(
+			func() -> void: audio.play_at("body_fall", at - Vector3(0, 0.9, 0), -2.0))
 		_blood_burst(u.node.global_position + Vector3(0, 1.0, 0), _away(u, from), 34, 1.25)
 		_flash_unit(u)
 		# El cuerpo se queda en el suelo, con un charco que se va extendiendo.
@@ -3111,6 +3153,7 @@ func _kill(u: Unit, from: Vector3 = Vector3.INF) -> void:
 		await get_tree().create_timer(length * 0.95, false).timeout
 		return
 	_blood_burst(u.node.global_position + Vector3(0, 0.8, 0), _away(u, from), 20, 1.0)
+	audio.death_cry(u.node.global_position + Vector3(0, 1.0, 0), _voice_pitch(u))
 	var tw := create_tween()
 	tw.tween_property(u.node, "scale", Vector3(0.01, 0.01, 0.01), 0.3)
 	await tw.finished
@@ -3169,6 +3212,7 @@ func _do_overwatch() -> void:
 		return
 	selected.ap -= 1
 	selected.watch = true
+	audio.play("overwatch", -4.0)
 	skill_mode = false
 	message = "%s queda en vigilancia." % selected.uname
 	_log(message, 0)
@@ -3251,6 +3295,7 @@ func end_player_turn() -> void:
 				u.cd -= 1
 	player_turn = true
 	turn_number += 1
+	audio.play("turn_start", -6.0)
 	_log("— Turno %d —" % turn_number, 2)
 	message = "Tu turno."
 	refresh()
@@ -3293,6 +3338,7 @@ func _enemy_act(e: Unit) -> void:
 			"watch":
 				e.ap -= 1
 				e.watch = true
+				audio.play_at("overwatch", e.node.position + Vector3(0, 1.2, 0), -6.0)
 				message = "%s queda en vigilancia." % e.uname
 				_log(message, 1)
 				refresh()
@@ -3573,6 +3619,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				var u := unit_at(t)
 				if u != null and u.team == 0:
 					selected = u
+					audio.play("ui_select", -8.0)
 					message = "%s seleccionado (AP %d)." % [u.uname, u.ap]
 				_open_wheel(selected != null and t == selected.pos)
 			MOUSE_BUTTON_LEFT:
@@ -3588,6 +3635,7 @@ func _click(tile: Vector2i) -> void:
 	var clicked := unit_at(tile)
 	if clicked != null and clicked.team == 0:
 		selected = clicked
+		audio.play("ui_select", -8.0)
 		action_mode = ""
 		message = "%s seleccionado (AP %d)." % [clicked.uname, clicked.ap]
 		refresh()
@@ -3712,6 +3760,7 @@ func _pbtn(text: String, cb: Callable, w: float = 0.0) -> Button:
 	b.focus_mode = Control.FOCUS_ALL
 	b.add_theme_font_size_override("font_size", 18)
 	_style_button(b)
+	b.pressed.connect(func() -> void: audio.play("ui_click", -6.0))
 	b.pressed.connect(cb)
 	return b
 
@@ -3734,6 +3783,20 @@ func _page(holder: Control, key: String, title: String) -> VBoxContainer:
 	holder.add_child(pg)
 	pause_pages[key] = pg
 	return pg
+
+
+func _volume_slider(value: float, on_change: Callable) -> HSlider:
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = 0.05
+	sl.value = value
+	sl.custom_minimum_size = Vector2(240, 28)
+	sl.value_changed.connect(func(v: float) -> void:
+		on_change.call(v)
+		audio.apply_volumes()
+		_save_settings())
+	return sl
 
 
 func _back_button() -> Button:
@@ -3888,6 +3951,15 @@ func _build_pause() -> void:
 		cam_speed = v
 		_save_settings())
 	grid.add_child(cs)
+	grid.add_child(_plabel("Volumen de la música", 17))
+	grid.add_child(_volume_slider(music_volume, func(v: float) -> void:
+		music_volume = v
+		audio.music_volume = v))
+	grid.add_child(_plabel("Volumen de los efectos", 17))
+	grid.add_child(_volume_slider(sfx_volume, func(v: float) -> void:
+		sfx_volume = v
+		audio.sfx_volume = v
+		audio.play("ui_click", -6.0)))
 	pg.add_child(HSeparator.new())
 	pg.add_child(_back_button())
 
@@ -4068,6 +4140,7 @@ func _schedule_end_screen(title: String, color: Color, win: bool = false) -> voi
 func _show_end_screen(title: String, color: Color, win: bool = false) -> void:
 	if not game_over or in_menu:
 		return
+	audio.music("menu" if win else "derrota")
 	_close_wheel()
 	end_title.text = title
 	end_title.add_theme_color_override("font_color", color)
@@ -4147,6 +4220,7 @@ func _open_wheel(drag: bool = false) -> void:
 	if wheel_open or not _can_act() or selected == null:
 		return
 	skill_mode = false
+	audio.play("ui_open", -8.0)
 	var sp := cam.unproject_position(selected.node.global_position + Vector3(0, 1.0, 0))
 	var vp := get_viewport().get_visible_rect().size
 	var m := WHEEL_R_OUT + 24.0

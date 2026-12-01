@@ -40,6 +40,7 @@ Cobertura, flanqueo, vigilancia, habilidades de clase y una campaña de siete mi
 - **Personajes animados:** soldados realistas con esqueleto propio y animaciones de carrera, disparo, agacharse en cobertura, asomarse a disparar, reacción al impacto, lanzamiento de granada, vigilancia, herido y tres tipos de muerte según el ángulo del golpe.
 - **Sangre y cuerpos persistentes:** salpicaduras al impactar y charcos bajo los caídos, que quedan en el campo de batalla.
 - **Interfaz moderna:** rueda de acciones radial, láser de puntería con porcentaje y nivel de cobertura, marcadores de alcance vectoriales, registro de partida, estadísticas y pantalla de fin de misión.
+- **Sonido y música:** disparos reales por arma, pasos según el suelo, impactos, explosiones, gritos (con algún grito Wilhelm), ambiente por escenario y música bélica; todo CC0 ([créditos](assets/audio/CREDITOS.md)).
 - **Gráficos escalables:** cuatro niveles de calidad, probados en GPU integrada, con escenarios de Poly Haven (CC0).
 
 ## Capturas
@@ -169,12 +170,14 @@ El formato completo está documentado en [`docs/misiones.md`](docs/misiones.md).
 ```
 .
 ├── main.tscn / main.gd      Escena principal y casi toda la lógica del juego (GDScript)
+├── audio.gd                 Música, ambiente y efectos de sonido
 ├── project.godot            Configuración del proyecto
 ├── missions/                Misiones incluidas (JSON)
 ├── campaigns/               Campañas incluidas (JSON)
 ├── assets/
 │   ├── models/              Soldados, enemigos, armas y coberturas (GLB)
 │   ├── textures/            Texturas del suelo
+│   ├── audio/               Música, efectos y ambiente (CC0, ver CREDITOS.md)
 │   └── preview/             Capturas de pantalla
 ├── docs/
 │   ├── misiones.md          Formato de misiones y campañas
@@ -188,6 +191,7 @@ Se ignoran en git: `.godot/` y `assets/external/` (material de trabajo de IA), s
 
 | Script | Para qué |
 |---|---|
+| `tools/prepare_audio.py` | Prepara los sonidos de `assets/audio/` desde los paquetes CC0 (recorta disparos, normaliza, sintetiza viento y barrida) |
 | `tools/fetch_polyhaven.py` | Descarga los assets CC0 de Poly Haven (texturas, modelos, cielo HDR) |
 | `tools/make_assets.py` | Genera con Blender los modelos low-poly: coberturas y armas (y soldados de respaldo) |
 | `tools/rig_ai_soldier.py` | Orienta, escala y riguea un soldado generado con IA (esqueleto de 13 huesos con idle, run, shoot y die) |
@@ -221,6 +225,6 @@ blender --background --python tools/add_soldier_anims.py -- entrada.glb salida.g
 - [ ] Objetivos de misión distintos a eliminar enemigos.
 - [ ] Escenarios nuevos: nieve, selva y ciudad.
 - [ ] Guardar y cargar partida.
-- [ ] Sonido y música.
+- [x] Sonido y música.
 - [ ] Ajuste de equilibrio de la probabilidad de acierto, y desglose del cálculo en el registro.
 - [ ] Opción para desactivar la sangre.
