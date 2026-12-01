@@ -53,6 +53,7 @@ var sfx_volume := 0.8
 var anim_speed := 1
 var show_grid := false
 var cam_speed := 1.0
+var edge_scroll := true
 
 
 func load_cfg() -> void:
@@ -81,6 +82,7 @@ func load_cfg() -> void:
 	anim_speed = clampi(int(cfg.get_value("juego", "velocidad_anim", 1)), 0, ANIM_SPEEDS.size() - 1)
 	show_grid = bool(cfg.get_value("juego", "rejilla", false))
 	cam_speed = clampf(float(cfg.get_value("juego", "camara", 1.0)), 0.5, 2.0)
+	edge_scroll = bool(cfg.get_value("juego", "bordes", true))
 
 
 func save_cfg() -> void:
@@ -101,6 +103,7 @@ func save_cfg() -> void:
 	cfg.set_value("juego", "velocidad_anim", anim_speed)
 	cfg.set_value("juego", "rejilla", show_grid)
 	cfg.set_value("juego", "camara", cam_speed)
+	cfg.set_value("juego", "bordes", edge_scroll)
 	cfg.save(PATH)
 
 

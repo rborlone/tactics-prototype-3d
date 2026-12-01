@@ -229,6 +229,9 @@ func _build_game(g: GridContainer) -> void:
 		main._apply_settings())
 	_label(g, "Velocidad de la cámara")
 	_slider(g, 0.5, 2.0, 0.1, s.cam_speed, func(v: float) -> void: s.cam_speed = v)
+	_label(g, "Mover la cámara con los bordes")
+	_check(g, s.edge_scroll, func(v: bool) -> void: s.edge_scroll = v)
+	_note(g, "Llevar el mouse al borde de la pantalla desplaza la cámara.")
 
 
 func _custom_changed() -> void:

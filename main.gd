@@ -104,7 +104,9 @@ Clic: seleccionar, mover o disparar
 Clic derecho o Tab: rueda de acciones
 1: habilidad de clase    2: vigilancia    Espacio: fin de turno
 ESC: cancelar o abrir este menú    R: reiniciar misión
-Q / E: rotar la cámara    Rueda del mouse: zoom    Flechas: mover la cámara
+Botón central del mouse + arrastrar: rotar e inclinar la cámara    Q / E: rotar
+Arrastrar con clic izquierdo, flechas, WASD o el mouse en el borde: mover la cámara
+Rueda del mouse: zoom    F: centrar en el soldado seleccionado
 F11: pantalla completa"""
 # Misiones: carpetas donde se buscan los .json (las del juego y las del jugador)
 const MISSION_DIRS: Array[String] = ["res://missions", "user://missions"]
@@ -136,6 +138,16 @@ const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ...
 const LOOPING_ANIMS: Array[String] = ["idle", "run", "crouch", "watch", "idle_hurt"]
 ## Animaciones que no se interrumpen al refrescar la postura (al terminar, vuelve a la postura de reposo).
 const ACTION_ANIMS: Array[String] = ["run", "slide", "hit", "crouch_hit", "shoot", "cover_shoot", "throw"]
+const CAM_SMOOTH := 12.0          # rapidez con que la cámara alcanza su destino
+const CAM_PITCH_MIN := 28.0
+const CAM_PITCH_MAX := 78.0
+const EDGE_SCROLL_PX := 14.0     # margen del borde de la pantalla que desplaza la cámara
+## Cursores: forma de Godot -> [imagen, punto activo].
+const CURSORS := {
+	Input.CURSOR_ARROW: ["flecha", Vector2(3, 3)], Input.CURSOR_MOVE: ["mover", Vector2(24, 34)],
+	Input.CURSOR_CROSS: ["atacar", Vector2(24, 24)], Input.CURSOR_HELP: ["habilidad", Vector2(24, 24)],
+	Input.CURSOR_FORBIDDEN: ["bloqueado", Vector2(24, 24)], Input.CURSOR_DRAG: ["arrastrar", Vector2(24, 24)],
+}
 const SLIDE_TIME := 0.45  # duración del último tramo cuando el soldado se barre hacia una cobertura
 const RUN_STEP_TIME := 0.2  # segundos por casilla corriendo (acompasado con el ciclo de "run": 0,53 s, ~2,7 m)
 const TURN_TIME := 0.12     # giro hacia la siguiente casilla
@@ -222,6 +234,17 @@ var laser_label: Label3D
 var cam: Camera3D
 var pivot: Node3D
 var cam_dist := 16.0
+var cam_pitch := 49.0  # grados sobre el horizonte
+# Destinos de la cámara: el teclado y el mouse los mueven y _process acerca la cámara con suavidad.
+var cam_pos_t := Vector3.ZERO
+var cam_yaw_t := 0.0
+var cam_dist_t := 16.0
+var cam_pitch_t := 49.0
+var mid_drag := false          # botón central: rotar e inclinar
+var left_down := false         # clic izquierdo apretado (puede ser clic o arrastre)
+var left_press_pos := Vector2.ZERO
+var left_dragging := false     # arrastrando el terreno para mover la cámara
+var cursor_shape := -1
 var markers: Node3D
 var region_root: Node3D
 var sel_ring: MeshInstance3D
@@ -352,6 +375,10 @@ func _ready() -> void:
 	options = preload("res://options_menu.gd").new()
 	add_child(options)
 	options.setup(self)
+	for shape in CURSORS:
+		var path := "res://assets/ui/cursor_%s.png" % CURSORS[shape][0]
+		if ResourceLoader.exists(path):
+			Input.set_custom_mouse_cursor(load(path), shape, CURSORS[shape][1])
 	var pending: String = _persist.get("pending", "")
 	_persist.erase("pending")
 	match pending:
@@ -1457,7 +1484,7 @@ func _build_hud() -> void:
 	btn_end.pressed.connect(_on_end_pressed)
 	bar.add_child(btn_end)
 	var help := Label.new()
-	help.text = "Clic der. / Tab: rueda de acciones | Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: menú | Q/E: rotar | Rueda: zoom | F11: pantalla completa | R: reiniciar"
+	help.text = "Clic der. / Tab: rueda de acciones | Clic: seleccionar/mover/disparar | 1: habilidad | 2: vigilancia | ESC: menú | Botón central: rotar | Arrastrar: mover cámara | Rueda: zoom | F: centrar | F11: pantalla completa | R: reiniciar"
 	help.add_theme_font_size_override("font_size", 13)
 	help.add_theme_color_override("font_color", Color(0.88, 0.88, 0.88))
 	help.add_theme_constant_override("outline_size", 5)
@@ -2624,6 +2651,8 @@ func _start_mission(replay: bool = false) -> void:
 		cen /= maxf(1.0, float(n_allies))
 		pivot.position = Vector3(cen.x, 0.0, cen.z)
 		cam_dist = clampf(minf(W, H) * 0.7, 14.0, 24.0)
+	cam_pitch = 49.0
+	_snap_camera()
 	_update_camera()
 	mission_info = {"allies": squad.size(), "enemies": roster.size()}
 	_log("Misión: %s (%d×%d, %s). %d soldados contra %d enemigos, dificultad %s." % [
@@ -2642,29 +2671,111 @@ func _build_camera() -> void:
 
 
 func _update_camera() -> void:
-	cam.position = Vector3(0, cam_dist * 0.75, cam_dist * 0.65)
+	var pr := deg_to_rad(cam_pitch)
+	cam.position = Vector3(0, sin(pr), cos(pr)) * cam_dist
 	cam.look_at(pivot.global_position)
 	if sun_light != null:  # las sombras deben cubrir lo que la cámara ve al alejarse
 		sun_light.directional_shadow_max_distance = clampf(cam_dist * 2.4, 34.0, 130.0)
 
 
 func _process(delta: float) -> void:
-	var yaw := 0.0
-	if Input.is_key_pressed(KEY_Q):
-		yaw += 1.0
-	if Input.is_key_pressed(KEY_E):
-		yaw -= 1.0
-	pivot.rotation_degrees.y += yaw * 90.0 * settings.cam_speed * delta / maxf(Engine.time_scale, 0.01)
-	var dir := Vector3(Input.get_axis("ui_left", "ui_right"), 0, Input.get_axis("ui_up", "ui_down"))
-	if dir != Vector3.ZERO:
-		pivot.position += pivot.basis * dir * 8.0 * maxf(1.0, cam_dist / 16.0) * settings.cam_speed * delta / maxf(Engine.time_scale, 0.01)
-		pivot.position.x = clampf(pivot.position.x, -W / 2.0, W / 2.0)
-		pivot.position.z = clampf(pivot.position.z, -H / 2.0, H / 2.0)
+	_camera_input(delta / maxf(Engine.time_scale, 0.01))
 	if sel_ring != null and is_instance_valid(sel_ring) and sel_ring.visible and selected != null and selected.node != null:
 		ring_t += delta
 		var pulse := 1.0 + 0.05 * sin(ring_t * 3.2)
 		sel_ring.position = selected.node.position + Vector3(0, 0.05, 0)
 		sel_ring.scale = Vector3(pulse, 0.18, pulse)
+
+
+## Teclado (Q/E, flechas, WASD) y bordes de la pantalla mueven el destino de la cámara; luego la
+## cámara se acerca a ese destino con suavidad (el tiempo es real: no depende de la velocidad del juego).
+func _camera_input(dt: float) -> void:
+	if pivot == null or cam == null:
+		return
+	var playing := not in_menu and not pause_open and not options.visible
+	if playing:
+		var yaw := 0.0
+		if Input.is_key_pressed(KEY_Q):
+			yaw += 1.0
+		if Input.is_key_pressed(KEY_E):
+			yaw -= 1.0
+		cam_yaw_t += yaw * 90.0 * settings.cam_speed * dt
+		var dir := Vector3(Input.get_axis("ui_left", "ui_right"), 0, Input.get_axis("ui_up", "ui_down"))
+		dir.x += float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
+		dir.z += float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))
+		if settings.edge_scroll and not left_dragging and not mid_drag \
+				and DisplayServer.window_is_focused():
+			var m := get_viewport().get_mouse_position()
+			var vs := get_viewport().get_visible_rect().size
+			if Rect2(Vector2.ZERO, vs).has_point(m):
+				if m.x < EDGE_SCROLL_PX:
+					dir.x -= 1.0
+				elif m.x > vs.x - EDGE_SCROLL_PX:
+					dir.x += 1.0
+				if m.y < EDGE_SCROLL_PX:
+					dir.z -= 1.0
+				elif m.y > vs.y - EDGE_SCROLL_PX:
+					dir.z += 1.0
+		if dir != Vector3.ZERO:
+			cam_pos_t += _cam_basis() * dir.limit_length(1.0) * 9.0 * maxf(1.0, cam_dist / 16.0) * settings.cam_speed * dt
+	cam_pos_t.x = clampf(cam_pos_t.x, -W / 2.0, W / 2.0)
+	cam_pos_t.z = clampf(cam_pos_t.z, -H / 2.0, H / 2.0)
+	if pivot.position.distance_to(cam_pos_t) < 0.002 and absf(pivot.rotation_degrees.y - cam_yaw_t) < 0.02 \
+			and absf(cam_dist - cam_dist_t) < 0.002 and absf(cam_pitch - cam_pitch_t) < 0.02:
+		return  # ya llegó: no recalcular la cámara cada cuadro
+	var k := 1.0 - exp(-CAM_SMOOTH * dt)
+	pivot.position = pivot.position.lerp(cam_pos_t, k)
+	pivot.rotation_degrees.y = lerpf(pivot.rotation_degrees.y, cam_yaw_t, k)
+	cam_dist = lerpf(cam_dist, cam_dist_t, k)
+	cam_pitch = lerpf(cam_pitch, cam_pitch_t, k)
+	_update_camera()
+	if playing and not left_dragging:
+		var t := _mouse_tile()  # el terreno se mueve bajo el mouse: actualiza la casilla apuntada
+		if t != hover:
+			hover = t
+			refresh()
+
+
+## Orientación horizontal del destino de la cámara (para mover en la dirección en que se mira).
+func _cam_basis() -> Basis:
+	return Basis(Vector3.UP, deg_to_rad(cam_yaw_t))
+
+
+## Lleva los destinos a donde está la cámara (al empezar la misión o al colocarla a mano).
+func _snap_camera() -> void:
+	cam_pos_t = pivot.position
+	cam_yaw_t = pivot.rotation_degrees.y
+	cam_dist_t = cam_dist
+	cam_pitch_t = cam_pitch
+
+
+## Centra la cámara en el soldado seleccionado (tecla F).
+func _focus_selected() -> void:
+	if selected != null and selected.node != null:
+		cam_pos_t = Vector3(selected.node.position.x, 0.0, selected.node.position.z)
+
+
+## Cursor según lo que hay bajo el mouse: mover, disparar, habilidad, no permitido o arrastrar.
+func _update_cursor() -> void:
+	var shape := Input.CURSOR_ARROW
+	if left_dragging or mid_drag:
+		shape = Input.CURSOR_DRAG
+	elif not in_menu and not pause_open and not wheel_open and _can_act() and selected != null \
+			and in_bounds(hover):
+		var u := unit_at(hover)
+		if skill_mode:
+			shape = Input.CURSOR_HELP
+		elif u != null and u.team == 1:
+			var can := selected.ap > 0 and can_shoot(selected, u) and action_mode != "move"
+			shape = Input.CURSOR_CROSS if can else Input.CURSOR_FORBIDDEN
+		elif u == null and selected.ap > 0 and action_mode != "shoot":
+			if reachable(selected).has(hover):
+				shape = Input.CURSOR_MOVE
+			elif not cover.has(hover):
+				shape = Input.CURSOR_FORBIDDEN
+	if shape != cursor_shape:
+		cursor_shape = shape
+		Input.set_default_cursor_shape(shape)
 
 
 # ---------- Menú y arranque de misión ----------
@@ -3626,8 +3737,9 @@ func _tile_score(e: Unit, t: Vector2i, level: int, players: Array) -> float:
 
 # ---------- Entrada ----------
 
-func _mouse_tile() -> Vector2i:
-	var mp := get_viewport().get_mouse_position()
+func _mouse_tile(mp: Vector2 = Vector2(-1, -1)) -> Vector2i:
+	if mp.x < 0:
+		mp = get_viewport().get_mouse_position()
 	var from := cam.project_ray_origin(mp)
 	var dir := cam.project_ray_normal(mp)
 	var hit = Plane(Vector3.UP, 0.5).intersects_ray(from, dir)
@@ -3682,6 +3794,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_activate_skill()
 			KEY_2:
 				_do_overwatch()
+			KEY_F:
+				_focus_selected()
 			KEY_TAB:
 				if wheel_open:
 					_close_wheel()
@@ -3691,18 +3805,42 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not _cancel_action():
 					_open_pause()
 	elif event is InputEventMouseMotion:
-		var t := _mouse_tile()
+		if mid_drag:  # rotar (horizontal) e inclinar (vertical)
+			cam_yaw_t -= event.relative.x * 0.3 * settings.cam_speed
+			cam_pitch_t = clampf(cam_pitch_t + event.relative.y * 0.2, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		elif left_down:
+			if not left_dragging and event.position.distance_to(left_press_pos) > 7.0:
+				left_dragging = true
+				_update_cursor()
+			if left_dragging:  # arrastra el terreno: la cámara va al revés que el mouse
+				var px := cam_dist * 0.0021
+				cam_pos_t -= _cam_basis() * Vector3(event.relative.x, 0, event.relative.y) * px
+				return
+		var t := _mouse_tile(event.position)
 		if t != hover:
 			hover = t
 			refresh()
+	elif event is InputEventMouseButton and not event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_MIDDLE:
+				mid_drag = false
+				_update_cursor()
+			MOUSE_BUTTON_LEFT:
+				var was_click := left_down and not left_dragging
+				left_down = false
+				left_dragging = false
+				_update_cursor()
+				if was_click:
+					_click(_mouse_tile(event.position))
 	elif event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
-				cam_dist = maxf(8.0, cam_dist - 1.0)
-				_update_camera()
+				cam_dist_t = maxf(8.0, cam_dist_t - 1.6)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				cam_dist = minf(cam_max, cam_dist + 1.0)
-				_update_camera()
+				cam_dist_t = minf(cam_max, cam_dist_t + 1.6)
+			MOUSE_BUTTON_MIDDLE:
+				mid_drag = true
+				_update_cursor()
 			MOUSE_BUTTON_RIGHT:
 				if busy or not _can_act():
 					return
@@ -3717,7 +3855,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					message = "%s seleccionado (AP %d)." % [u.uname, u.ap]
 				_open_wheel(selected != null and t == selected.pos)
 			MOUSE_BUTTON_LEFT:
-				_click(_mouse_tile())
+				left_down = true
+				left_dragging = false
+				left_press_pos = event.position
 
 
 func _click(tile: Vector2i) -> void:
@@ -4485,6 +4625,7 @@ func _muzzle(u: Unit) -> Vector3:
 ## Láser de puntería: solo hacia enemigos que se pueden disparar. Su color indica la
 ## cobertura del objetivo (rojo = expuesto, naranja = media, azul = total).
 func _update_laser() -> void:
+	_update_cursor()
 	laser.visible = false
 	laser_dot.visible = false
 	laser_label.visible = false

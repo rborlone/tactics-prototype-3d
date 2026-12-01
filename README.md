@@ -100,8 +100,10 @@ Elige tu escuadra de 3 soldados (clases repetibles), una misión o una escaramuz
 | **2** | Vigilancia |
 | **Espacio** | Fin de turno |
 | **Esc** | Cancelar, o menú de pausa (registro, estadísticas, ajustes, ayuda) |
-| **Q / E** | Rotar la cámara |
-| **Rueda del ratón / flechas** | Zoom / mover la cámara |
+| **Botón central + arrastrar** | Rotar e inclinar la cámara (también Q / E) |
+| **Arrastrar con clic izquierdo** | Mover la cámara (también flechas, WASD o el mouse en el borde) |
+| **Rueda del ratón** | Zoom |
+| **F** | Centrar la cámara en el soldado seleccionado |
 | **F11** | Pantalla completa |
 | **R** | Reiniciar la misión |
 
