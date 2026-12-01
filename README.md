@@ -69,6 +69,10 @@ Cobertura, flanqueo, vigilancia, habilidades de clase y una campaña de siete mi
 git clone https://github.com/rborlone/tactics-prototype-3d.git
 cd tactics-prototype-3d
 
+# Primera vez tras clonar: importar los assets (música, sonidos, modelos, texturas).
+# Sin este paso el juego arranca sin música y sin parte de los assets.
+godot --headless --path . --import
+
 # Opción A: ejecutar directamente
 godot --path .
 
