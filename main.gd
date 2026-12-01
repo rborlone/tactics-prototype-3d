@@ -87,17 +87,6 @@ const MODEL_DIR := "res://assets/models/"
 # Assets realistas de Poly Haven (CC0), bajados con tools/fetch_polyhaven.py
 const REAL_DIR := "res://assets/realistic/"
 const HDRI_PATH := "res://assets/realistic/hdri/industrial_sunset_02_puresky_1k.hdr"
-# Calidad gráfica (medido en una GPU integrada Intel Iris Xe a 720p; cada nivel suma un efecto)
-const QUALITY_NAMES: Array[String] = ["Baja", "Media", "Alta", "Ultra"]
-const QUALITY_DESC: Array[String] = [
-	"Sombras y suavizado FXAA. Para equipos modestos (~73 cuadros/s en una GPU integrada).",
-	"Añade resplandor (glow). Equilibrada (~53 cuadros/s en una GPU integrada).",
-	"Añade oclusión ambiental (sombras de contacto). Más bonita, ~38 cuadros/s en una GPU integrada.",
-	"Añade MSAA 2x (bordes más limpios). Pensada para una tarjeta gráfica dedicada.",
-]
-const SETTINGS_PATH := "user://settings.cfg"
-const ANIM_SPEED_NAMES: Array[String] = ["Lenta", "Normal", "Rápida", "Muy rápida"]
-const ANIM_SPEEDS: Array[float] = [0.75, 1.0, 1.6, 2.5]
 const HELP_TEXT := """[b]Objetivo[/b]
 Elimina a todos los enemigos antes de que eliminen a tu escuadra.
 
@@ -219,7 +208,6 @@ var squad_choice: Array[int] = [0, 1, 2]
 var weapon_choice: Array[int] = [0, 0, 0]
 var density_choice := 2
 var difficulty_choice := 1
-var quality_choice := 1
 var world_env: WorldEnvironment
 var ai_level := 1
 ## Gancho para futuras plantillas de etapas. Si trae "enemies" (lista de {"cls", "weapon"})
@@ -273,7 +261,11 @@ var campaign_ctx := ""        # id de la campaña en curso ("" = misión suelta)
 var mission_mode := "campana"  # "campana" | "libre"
 var campaign_save_path := "user://campaign.cfg"
 var list_rows: Array[Dictionary] = []
-var mode_btns := {}
+var title_layer: CanvasLayer        # menú principal
+var title_desc: Label
+var title_camp_btn: Button
+var mission_screen_title: Label
+var mission_folder_btn: Button
 var camp_select: OptionButton
 var camp_label: Label
 var camp_reset_btn: Button
@@ -307,12 +299,9 @@ var turn_number := 1
 var stats := {}
 var mission_info := {}
 var last_mission := {}
-var anim_speed_choice := 1
-var show_grid := false  # con el contorno de alcance ya no hace falta la rejilla (se puede activar en Ajustes)
-var cam_speed := 1.0
+var settings: Node  # settings.gd: ajustes guardados
+var options: CanvasLayer  # options_menu.gd
 var audio: Node  # audio.gd: música, ambiente y efectos
-var music_volume := 0.6
-var sfx_volume := 0.8
 var grid_node: MeshInstance3D
 ## Sobrevive a reload_current_scene(): reiniciar o volver al inicio recarga la escena entera, lo que
 ## cancela con seguridad cualquier animación o turno enemigo en curso.
@@ -330,10 +319,13 @@ var menu_descs: Array[Label] = []
 
 func _ready() -> void:
 	randomize()
-	_load_settings()
+	settings = preload("res://settings.gd").new()
+	add_child(settings)
+	settings.load_cfg()
+	settings.apply_display()
 	audio = preload("res://audio.gd").new()
-	audio.music_volume = music_volume
-	audio.sfx_volume = sfx_volume
+	audio.music_volume = settings.music_volume
+	audio.sfx_volume = settings.sfx_volume
 	add_child(audio)
 	campaign_ctx = _persist.get("campaign", "")
 	if _persist.has("squad"):  # tras un reinicio se recuerdan las elecciones del menú
@@ -348,6 +340,7 @@ func _ready() -> void:
 	_build_hud()
 	_init_menu_layer()
 	_build_mission_screen()
+	_build_title_screen()
 	_build_briefing()
 	_load_missions()
 	_load_campaigns()
@@ -356,6 +349,9 @@ func _ready() -> void:
 	_build_wheel()
 	_build_pause()
 	_build_end_screen()
+	options = preload("res://options_menu.gd").new()
+	add_child(options)
+	options.setup(self)
 	var pending: String = _persist.get("pending", "")
 	_persist.erase("pending")
 	match pending:
@@ -475,45 +471,20 @@ func _build_environment() -> void:
 	fill_light = fill
 
 
-## Aplica el nivel de calidad: cada nivel suma un efecto (ver QUALITY_NAMES).
+## Aplica sombras, suavizado, oclusión ambiental y resplandor (ver settings.gd).
 func _apply_quality() -> void:
-	if world_env == null:
-		return
-	var env := world_env.environment
-	env.glow_enabled = quality_choice >= 1
-	env.ssao_enabled = quality_choice >= 2
-	var vp := get_viewport()
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-	vp.msaa_3d = Viewport.MSAA_2X if quality_choice >= 3 else Viewport.MSAA_DISABLED
-
-
-func _load_settings() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
-		quality_choice = clampi(int(cfg.get_value("graficos", "calidad", 1)), 0, QUALITY_NAMES.size() - 1)
-		anim_speed_choice = clampi(int(cfg.get_value("juego", "velocidad_anim", 1)), 0, ANIM_SPEEDS.size() - 1)
-		show_grid = bool(cfg.get_value("juego", "rejilla", false))
-		cam_speed = clampf(float(cfg.get_value("juego", "camara", 1.0)), 0.5, 2.0)
-		music_volume = clampf(float(cfg.get_value("audio", "musica", 0.6)), 0.0, 1.0)
-		sfx_volume = clampf(float(cfg.get_value("audio", "efectos", 0.8)), 0.0, 1.0)
+	settings.apply_graphics(world_env.environment if world_env != null else null, sun_light)
 
 
 func _save_settings() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("graficos", "calidad", quality_choice)
-	cfg.set_value("juego", "velocidad_anim", anim_speed_choice)
-	cfg.set_value("juego", "rejilla", show_grid)
-	cfg.set_value("juego", "camara", cam_speed)
-	cfg.set_value("audio", "musica", music_volume)
-	cfg.set_value("audio", "efectos", sfx_volume)
-	cfg.save(SETTINGS_PATH)
+	settings.save_cfg()
 
 
 ## Velocidad de animaciones y rejilla (la calidad gráfica se aplica en _apply_quality).
 func _apply_settings() -> void:
-	Engine.time_scale = ANIM_SPEEDS[anim_speed_choice]
+	Engine.time_scale = settings.ANIM_SPEEDS[settings.anim_speed]
 	if grid_node != null:
-		grid_node.visible = show_grid
+		grid_node.visible = settings.show_grid
 
 
 ## Materiales del suelo: [variante][0 = casilla clara, 1 = casilla oscura]. Vacío si no hay texturas.
@@ -1429,8 +1400,8 @@ func _build_fallback_body(u: Unit, n: Node3D) -> void:
 
 ## Fondo con relieve y borde para los cuatro estados del botón (si no, casi no se ve sobre el mapa).
 func _style_button(b: Button) -> void:
-	var fills := {"normal": Color(0.13, 0.15, 0.20, 0.93), "hover": Color(0.20, 0.28, 0.40, 0.97),
-		"pressed": Color(0.27, 0.38, 0.55, 1.0), "disabled": Color(0.10, 0.11, 0.13, 0.78)}
+	var fills := {"normal": Color(0.13, 0.15, 0.20, 0.55), "hover": Color(0.20, 0.28, 0.40, 0.75),
+		"pressed": Color(0.27, 0.38, 0.55, 0.85), "disabled": Color(0.10, 0.11, 0.13, 0.45)}
 	for st in fills:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = fills[st]
@@ -1514,6 +1485,13 @@ func _init_menu_layer() -> void:
 
 
 ## m = misión que pide elegir escuadra; {} = escaramuza libre (3 soldados, mapa aleatorio).
+func _squad_back() -> void:
+	if squad_mission.is_empty():
+		_show_title()
+	else:
+		_show_missions()
+
+
 func _show_squad_menu(m: Dictionary) -> void:
 	squad_mission = m
 	var skirmish := m.is_empty()
@@ -1523,6 +1501,7 @@ func _show_squad_menu(m: Dictionary) -> void:
 	while weapon_choice.size() < n:
 		weapon_choice.append(0)
 	_build_squad_menu(n, skirmish)
+	title_layer.visible = false
 	mission_layer.visible = false
 	menu_layer.visible = true
 
@@ -1628,35 +1607,10 @@ func _build_squad_menu(n: int, skirmish: bool) -> void:
 		dfb.item_selected.connect(func(idx: int) -> void:
 			difficulty_choice = idx
 			diff_desc.text = DIFFICULTY[idx]["desc"])
-	var q_row := HBoxContainer.new()
-	q_row.add_theme_constant_override("separation", 14)
-	vb.add_child(q_row)
-	var q_lbl := Label.new()
-	q_lbl.text = "Calidad gráfica:"
-	q_lbl.add_theme_font_size_override("font_size", 18)
-	q_row.add_child(q_lbl)
-	var qb := OptionButton.new()
-	qb.custom_minimum_size = Vector2(190, 44)
-	qb.add_theme_font_size_override("font_size", 18)
-	for qn in QUALITY_NAMES:
-		qb.add_item(qn)
-	qb.selected = quality_choice
-	q_row.add_child(qb)
-	var q_desc := Label.new()
-	q_desc.custom_minimum_size = Vector2(700, 0)
-	q_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	q_desc.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
-	q_desc.text = QUALITY_DESC[quality_choice]
-	q_row.add_child(q_desc)
-	qb.item_selected.connect(func(idx: int) -> void:
-		quality_choice = idx
-		q_desc.text = QUALITY_DESC[idx]
-		_apply_quality()
-		_save_settings())
 	var brow := HBoxContainer.new()
 	brow.add_theme_constant_override("separation", 14)
 	brow.add_child(_make_button("Atrás", 140))
-	(brow.get_child(0) as Button).pressed.connect(_show_missions)
+	(brow.get_child(0) as Button).pressed.connect(_squad_back)
 	var start := _make_button("COMENZAR MISIÓN", 260)
 	start.add_theme_font_size_override("font_size", 22)
 	start.custom_minimum_size = Vector2(260, 56)
@@ -1875,6 +1829,138 @@ func _parse_units(list: Variant, field: String, errs: Array[String], expand: boo
 	return out
 
 
+# ---------- Menú principal ----------
+
+const TITLE_ITEMS := [
+	["CAMPAÑA", "campana"],
+	["MISIONES SUELTAS", "libre"],
+	["ESCARAMUZA LIBRE", "escaramuza"],
+	["OPCIONES", "opciones"],
+	["SALIR DEL JUEGO", "salir"],
+]
+
+
+func _build_title_screen() -> void:
+	title_layer = CanvasLayer.new()
+	title_layer.layer = 10
+	title_layer.visible = false
+	add_child(title_layer)
+	var bg := TextureRect.new()
+	if ResourceLoader.exists("res://assets/ui/menu_fondo.jpg"):
+		bg.texture = load("res://assets/ui/menu_fondo.jpg")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	title_layer.add_child(bg)
+	# Degradado oscuro de izquierda a derecha: los botones se leen sobre la parte oscura.
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.02, 0.03, 0.05, 0.94))
+	grad.set_color(1, Color(0.02, 0.03, 0.05, 0.10))
+	grad.add_point(0.45, Color(0.02, 0.03, 0.05, 0.70))
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(1, 0)
+	var shade := TextureRect.new()
+	shade.texture = gt
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	title_layer.add_child(shade)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 90)
+	margin.add_theme_constant_override("margin_top", 48)
+	margin.add_theme_constant_override("margin_bottom", 24)
+	title_layer.add_child(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	margin.add_child(col)
+	var t1 := _plabel("TACTICS", 76)
+	t1.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	t1.add_theme_constant_override("outline_size", 6)
+	col.add_child(t1)
+	var t2 := _plabel("PROTOTYPE 3D", 26, Color(0.85, 0.55, 0.30))
+	col.add_child(t2)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 22)
+	col.add_child(gap)
+	var first: Button = null
+	for item in TITLE_ITEMS:
+		var b := _pbtn(item[0], _on_title_pick.bind(item[1]), 420)
+		b.custom_minimum_size = Vector2(420, 58)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		b.add_theme_font_size_override("font_size", 24)
+		for st in ["normal", "hover", "pressed", "disabled"]:  # aire a la izquierda del texto
+			(b.get_theme_stylebox(st) as StyleBoxFlat).content_margin_left = 24
+		b.mouse_entered.connect(_title_hover.bind(item[1]))
+		b.focus_entered.connect(_title_hover.bind(item[1]))
+		if item[1] == "salir":
+			var sp := Control.new()
+			sp.custom_minimum_size = Vector2(0, 14)
+			col.add_child(sp)
+		col.add_child(b)
+		if item[1] == "campana":
+			title_camp_btn = b
+		if first == null:
+			first = b
+	title_desc = _plabel("", 16, Color(0.78, 0.80, 0.86))
+	title_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_desc.custom_minimum_size = Vector2(420, 52)
+	title_desc.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	col.add_child(title_desc)
+	var fill := Control.new()
+	fill.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(fill)
+	col.add_child(_plabel("F11: pantalla completa", 13, Color(0.6, 0.62, 0.68)))
+	title_layer.set_meta("first", first)
+
+
+func _show_title() -> void:
+	mission_layer.visible = false
+	menu_layer.visible = false
+	brief_layer.visible = false
+	title_layer.visible = true
+	title_camp_btn.disabled = _usable_campaigns().is_empty()
+	_title_hover("campana" if not title_camp_btn.disabled else "libre")
+	(title_layer.get_meta("first") as Button).grab_focus.call_deferred()
+
+
+func _title_hover(key: String) -> void:
+	match key:
+		"campana":
+			var usable := _usable_campaigns()
+			if usable.is_empty():
+				title_desc.text = "No hay campañas disponibles."
+			else:
+				var c: Dictionary = usable[clampi(campaign_idx, 0, usable.size() - 1)]
+				var total := (c["ids"] as Array).size()
+				var done := mini(_progress_ids(str(c["id"])).size(), total)
+				title_desc.text = "%s: %d misiones encadenadas que se desbloquean al vencer. Progreso: %d de %d." % [
+					c["nombre"], total, done, total]
+		"libre":
+			title_desc.text = "Cualquier misión, sin orden ni desbloqueo, incluidas las tuyas en JSON."
+		"escaramuza":
+			title_desc.text = "Combate rápido: eliges la escuadra, la dificultad y el campo se arma al azar."
+		"opciones":
+			title_desc.text = "Pantalla, gráficos, audio y juego."
+		"salir":
+			title_desc.text = "Cerrar el juego."
+
+
+func _on_title_pick(key: String) -> void:
+	match key:
+		"campana", "libre":
+			_show_missions(key)
+		"escaramuza":
+			_show_squad_menu({})
+		"opciones":
+			options.open(func() -> void: (title_layer.get_meta("first") as Button).grab_focus())
+		"salir":
+			get_tree().quit()
+
+
 func _build_mission_screen() -> void:
 	mission_layer = CanvasLayer.new()
 	mission_layer.layer = 10
@@ -1894,19 +1980,12 @@ func _build_mission_screen() -> void:
 	outer.custom_minimum_size = Vector2(1100, 0)
 	outer.add_theme_constant_override("separation", 12)
 	panel.add_child(outer)
-	outer.add_child(_plabel("MISIONES", 36))
+	mission_screen_title = _plabel("CAMPAÑA", 36)
+	outer.add_child(mission_screen_title)
 	# Modo: campaña (misiones encadenadas, con desbloqueo) o misiones sueltas
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 10)
 	outer.add_child(head)
-	var grp := ButtonGroup.new()
-	mode_btns["campana"] = _pbtn("Campaña", func() -> void: _set_mission_mode("campana"), 150)
-	mode_btns["libre"] = _pbtn("Misiones sueltas", func() -> void: _set_mission_mode("libre"), 190)
-	for k in mode_btns:
-		var mb: Button = mode_btns[k]
-		mb.toggle_mode = true
-		mb.button_group = grp
-		head.add_child(mb)
 	camp_select = OptionButton.new()
 	camp_select.add_theme_font_size_override("font_size", 16)
 	camp_select.item_selected.connect(func(i: int) -> void:
@@ -1920,6 +1999,7 @@ func _build_mission_screen() -> void:
 	head.add_child(camp_label)
 	camp_reset_btn = _pbtn("Reiniciar progreso", _on_reset_progress, 190)
 	head.add_child(camp_reset_btn)
+	head.add_child(_pbtn("Volver", _show_title, 140))
 	var split := HBoxContainer.new()
 	split.add_theme_constant_override("separation", 20)
 	outer.add_child(split)
@@ -1934,8 +2014,8 @@ func _build_mission_screen() -> void:
 	mission_list.item_selected.connect(_on_mission_selected)
 	mission_list.item_activated.connect(func(_i: int) -> void: _on_start_mission_pressed())
 	left.add_child(mission_list)
-	left.add_child(_pbtn("Escaramuza libre (clásica)", func() -> void: _show_squad_menu({})))
-	left.add_child(_pbtn("Abrir las carpetas de misiones", func() -> void: OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://missions"))))
+	mission_folder_btn = _pbtn("Abrir las carpetas de misiones", func() -> void: OS.shell_show_in_file_manager(ProjectSettings.globalize_path("user://missions")))
+	left.add_child(mission_folder_btn)
 	# Detalle
 	var right := VBoxContainer.new()
 	right.custom_minimum_size = Vector2(660, 0)
@@ -1968,20 +2048,19 @@ func _build_mission_screen() -> void:
 	right.add_child(row)
 
 
-func _show_missions() -> void:
+## Pantalla de campaña o de misiones sueltas. Sin `mode`, vuelve a la que estaba (p. ej. desde el briefing).
+func _show_missions(mode: String = "") -> void:
+	if mode != "" and mode != mission_mode:
+		mission_mode = mode
+		selected_mission = -1
+	if mission_mode == "campana" and _usable_campaigns().is_empty():
+		mission_mode = "libre"  # no hay ninguna campaña válida
+	title_layer.visible = false
 	menu_layer.visible = false
 	brief_layer.visible = false
 	mission_layer.visible = true
-	if mission_mode == "campana" and _usable_campaigns().is_empty():
-		mission_mode = "libre"  # no hay ninguna campaña válida
-	_refresh_mission_list()
-
-
-func _set_mission_mode(mode: String) -> void:
-	if mode == "campana" and _usable_campaigns().is_empty():
-		mode = "libre"
-	mission_mode = mode
-	selected_mission = -1
+	mission_screen_title.text = "CAMPAÑA" if mission_mode == "campana" else "MISIONES SUELTAS"
+	mission_folder_btn.visible = mission_mode == "libre"
 	_refresh_mission_list()
 
 
@@ -2006,9 +2085,6 @@ func _refresh_mission_list() -> void:
 	list_rows.clear()
 	var campaign_mode := mission_mode == "campana"
 	var usable := _usable_campaigns()
-	mode_btns["campana"].set_pressed_no_signal(campaign_mode)
-	mode_btns["libre"].set_pressed_no_signal(not campaign_mode)
-	mode_btns["campana"].disabled = usable.is_empty()
 	camp_select.visible = campaign_mode and usable.size() > 1
 	camp_reset_btn.visible = campaign_mode
 	if campaign_mode:
@@ -2337,6 +2413,7 @@ func _build_briefing() -> void:
 
 
 func _open_briefing(m: Dictionary) -> void:
+	title_layer.visible = false
 	brief_mission = m
 	brief_title.text = str(m["nombre"])
 	var dn: String = DIFFICULTY[int(m["dificultad"])]["name"]
@@ -2464,11 +2541,12 @@ func _show_menu() -> void:
 		for c in markers.get_children():
 			c.queue_free()
 	_update_laser()
-	_show_missions()
+	_show_title()
 
 
 func _start_mission(replay: bool = false) -> void:
 	_reset_stats()
+	title_layer.visible = false
 	end_layer.visible = false
 	mission_layer.visible = false
 	menu_layer.visible = false
@@ -2576,10 +2654,10 @@ func _process(delta: float) -> void:
 		yaw += 1.0
 	if Input.is_key_pressed(KEY_E):
 		yaw -= 1.0
-	pivot.rotation_degrees.y += yaw * 90.0 * cam_speed * delta / maxf(Engine.time_scale, 0.01)
+	pivot.rotation_degrees.y += yaw * 90.0 * settings.cam_speed * delta / maxf(Engine.time_scale, 0.01)
 	var dir := Vector3(Input.get_axis("ui_left", "ui_right"), 0, Input.get_axis("ui_up", "ui_down"))
 	if dir != Vector3.ZERO:
-		pivot.position += pivot.basis * dir * 8.0 * maxf(1.0, cam_dist / 16.0) * cam_speed * delta / maxf(Engine.time_scale, 0.01)
+		pivot.position += pivot.basis * dir * 8.0 * maxf(1.0, cam_dist / 16.0) * settings.cam_speed * delta / maxf(Engine.time_scale, 0.01)
 		pivot.position.x = clampf(pivot.position.x, -W / 2.0, W / 2.0)
 		pivot.position.z = clampf(pivot.position.z, -H / 2.0, H / 2.0)
 	if sel_ring != null and is_instance_valid(sel_ring) and sel_ring.visible and selected != null and selected.node != null:
@@ -3034,6 +3112,8 @@ func _blood_mat() -> StandardMaterial3D:
 
 ## Salpicadura de gotas rojas (partículas) y manchas en el suelo.
 func _blood_burst(pos: Vector3, dir: Vector3, amount: int, power: float = 1.0) -> void:
+	if not settings.blood:
+		return
 	var p := CPUParticles3D.new()
 	var drop := SphereMesh.new()
 	drop.radius = 0.016
@@ -3066,6 +3146,8 @@ func _blood_burst(pos: Vector3, dir: Vector3, amount: int, power: float = 1.0) -
 
 
 func _blood_spot(pos: Vector3, radius: float) -> void:
+	if not settings.blood:
+		return
 	if corpse_root == null:
 		return
 	var m := MeshInstance3D.new()
@@ -3086,6 +3168,8 @@ func _blood_spot(pos: Vector3, radius: float) -> void:
 
 ## Charco bajo el cuerpo caído; crece mientras termina la animación de muerte.
 func _blood_pool(u: Unit, death: String, length: float) -> void:
+	if not settings.blood:
+		return
 	var b := u.node.global_transform.basis
 	var off := Vector3.ZERO
 	match death:
@@ -3553,8 +3637,11 @@ func _mouse_tile() -> Vector2i:
 
 
 func _toggle_fullscreen() -> void:
-	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	settings.window_mode = 0 if settings.window_mode > 0 else 1
+	settings.apply_display()
+	settings.save_cfg()
+	if options.visible:
+		options._refresh()
 
 
 func _cancel_action() -> bool:
@@ -3576,6 +3663,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_fullscreen()  # funciona también en el menú
 		return
 	if in_menu:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if mission_layer.visible:
+				_show_title()
+			elif menu_layer.visible:
+				_squad_back()
+			elif brief_layer.visible:
+				_briefing_back()
 		return
 	if event is InputEventKey and event.pressed:
 		match event.keycode:
@@ -3785,20 +3879,6 @@ func _page(holder: Control, key: String, title: String) -> VBoxContainer:
 	return pg
 
 
-func _volume_slider(value: float, on_change: Callable) -> HSlider:
-	var sl := HSlider.new()
-	sl.min_value = 0.0
-	sl.max_value = 1.0
-	sl.step = 0.05
-	sl.value = value
-	sl.custom_minimum_size = Vector2(240, 28)
-	sl.value_changed.connect(func(v: float) -> void:
-		on_change.call(v)
-		audio.apply_volumes()
-		_save_settings())
-	return sl
-
-
 func _back_button() -> Button:
 	return _pbtn("Volver", func() -> void: _show_pause_page("main"))
 
@@ -3829,10 +3909,14 @@ func _build_pause() -> void:
 	pg.add_child(_pbtn("Reiniciar misión", func() -> void: _show_pause_page("restart")))
 	pg.add_child(_pbtn("Registro de la partida", func() -> void: _show_pause_page("log")))
 	pg.add_child(_pbtn("Estado de la misión", func() -> void: _show_pause_page("status")))
-	pg.add_child(_pbtn("Ajustes", func() -> void: _show_pause_page("settings")))
+	pg.add_child(_pbtn("Opciones", func() -> void:
+		pause_layer.visible = false
+		options.open(func() -> void:
+			pause_layer.visible = true
+			_show_pause_page("main"))))
 	pg.add_child(_pbtn("Ayuda y controles", func() -> void: _show_pause_page("help")))
 	pg.add_child(HSeparator.new())
-	pg.add_child(_pbtn("Volver al inicio", func() -> void: _ask("¿Volver a la pantalla de misiones? Se pierde la misión en curso.", _go_home)))
+	pg.add_child(_pbtn("Menú principal", func() -> void: _ask("¿Volver al menú principal? Se pierde la misión en curso.", _go_home)))
 	pg.add_child(_pbtn("Abandonar misión", func() -> void: _ask("¿Abandonar la misión? Contará como derrota.", _abandon)))
 	pg.add_child(_pbtn("Salir del juego", func() -> void: _ask("¿Cerrar el juego?", _quit_game)))
 
@@ -3893,76 +3977,6 @@ func _build_pause() -> void:
 	pg.add_child(status_view)
 	pg.add_child(_back_button())
 
-	# Ajustes
-	pg = _page(holder, "settings", "AJUSTES")
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 24)
-	grid.add_theme_constant_override("v_separation", 12)
-	pg.add_child(grid)
-	var q_desc := _plabel(QUALITY_DESC[quality_choice], 13, Color(0.7, 0.7, 0.75))
-	q_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	q_desc.custom_minimum_size = Vector2(380, 0)
-	grid.add_child(_plabel("Calidad gráfica", 17))
-	var qb := OptionButton.new()
-	for qn in QUALITY_NAMES:
-		qb.add_item(qn)
-	qb.selected = quality_choice
-	qb.item_selected.connect(func(idx: int) -> void:
-		quality_choice = idx
-		q_desc.text = QUALITY_DESC[idx]
-		_apply_quality()
-		_save_settings())
-	grid.add_child(qb)
-	grid.add_child(Control.new())
-	grid.add_child(q_desc)
-	grid.add_child(_plabel("Pantalla completa (F11)", 17))
-	var fs := CheckButton.new()
-	fs.toggled.connect(func(on: bool) -> void:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED))
-	grid.add_child(fs)
-	pg.set_meta("fs_check", fs)
-	grid.add_child(_plabel("Velocidad de las animaciones", 17))
-	var ab := OptionButton.new()
-	for an in ANIM_SPEED_NAMES:
-		ab.add_item(an)
-	ab.selected = anim_speed_choice
-	ab.item_selected.connect(func(idx: int) -> void:
-		anim_speed_choice = idx
-		_apply_settings()
-		_save_settings())
-	grid.add_child(ab)
-	grid.add_child(_plabel("Mostrar la rejilla", 17))
-	var gc := CheckButton.new()
-	gc.button_pressed = show_grid
-	gc.toggled.connect(func(on: bool) -> void:
-		show_grid = on
-		_apply_settings()
-		_save_settings())
-	grid.add_child(gc)
-	grid.add_child(_plabel("Velocidad de la cámara", 17))
-	var cs := HSlider.new()
-	cs.min_value = 0.5
-	cs.max_value = 2.0
-	cs.step = 0.1
-	cs.value = cam_speed
-	cs.custom_minimum_size = Vector2(240, 28)
-	cs.value_changed.connect(func(v: float) -> void:
-		cam_speed = v
-		_save_settings())
-	grid.add_child(cs)
-	grid.add_child(_plabel("Volumen de la música", 17))
-	grid.add_child(_volume_slider(music_volume, func(v: float) -> void:
-		music_volume = v
-		audio.music_volume = v))
-	grid.add_child(_plabel("Volumen de los efectos", 17))
-	grid.add_child(_volume_slider(sfx_volume, func(v: float) -> void:
-		sfx_volume = v
-		audio.sfx_volume = v
-		audio.play("ui_click", -6.0)))
-	pg.add_child(HSeparator.new())
-	pg.add_child(_back_button())
-
 	# Ayuda
 	pg = _page(holder, "help", "AYUDA Y CONTROLES")
 	var help_view := RichTextLabel.new()
@@ -3998,9 +4012,6 @@ func _show_pause_page(page: String) -> void:
 			_refresh_log()
 		"status":
 			status_view.text = _stats_bbcode()
-		"settings":
-			var fs := pause_pages["settings"].get_meta("fs_check") as CheckButton
-			fs.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
 	_focus_first_button.call_deferred(pause_pages[page])
 
 

@@ -41,6 +41,7 @@ Cobertura, flanqueo, vigilancia, habilidades de clase y una campaña de siete mi
 - **Sangre y cuerpos persistentes:** salpicaduras al impactar y charcos bajo los caídos, que quedan en el campo de batalla.
 - **Interfaz moderna:** rueda de acciones radial, láser de puntería con porcentaje y nivel de cobertura, marcadores de alcance vectoriales, registro de partida, estadísticas y pantalla de fin de misión.
 - **Sonido y música:** disparos reales por arma, pasos según el suelo, impactos, explosiones, gritos (con algún grito Wilhelm), ambiente por escenario y música bélica; todo CC0 ([créditos](assets/audio/CREDITOS.md)).
+- **Menú de opciones:** modo de ventana, resolución, VSync y límite de FPS; calidad por niveles o ajuste fino (sombras, suavizado, SSAO, resplandor, sangre); volúmenes y opciones de juego. Todo se guarda.
 - **Gráficos escalables:** cuatro niveles de calidad, probados en GPU integrada, con escenarios de Poly Haven (CC0).
 
 ## Capturas
@@ -171,6 +172,8 @@ El formato completo está documentado en [`docs/misiones.md`](docs/misiones.md).
 .
 ├── main.tscn / main.gd      Escena principal y casi toda la lógica del juego (GDScript)
 ├── audio.gd                 Música, ambiente y efectos de sonido
+├── settings.gd              Ajustes guardados (pantalla, gráficos, audio, juego)
+├── options_menu.gd          Menú de opciones
 ├── project.godot            Configuración del proyecto
 ├── missions/                Misiones incluidas (JSON)
 ├── campaigns/               Campañas incluidas (JSON)
@@ -227,4 +230,4 @@ blender --background --python tools/add_soldier_anims.py -- entrada.glb salida.g
 - [ ] Guardar y cargar partida.
 - [x] Sonido y música.
 - [ ] Ajuste de equilibrio de la probabilidad de acierto, y desglose del cálculo en el registro.
-- [ ] Opción para desactivar la sangre.
+- [x] Opción para desactivar la sangre.
