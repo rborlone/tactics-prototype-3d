@@ -76,9 +76,9 @@ godot --path . --editor
 
 La escena principal es `main.tscn`.
 
-### Escenario realista (opcional)
+### Escenario realista
 
-El terreno, las rocas, las cajas y el cielo vienen de [Poly Haven](https://polyhaven.com) (CC0) y **no se incluyen en el repositorio** por su tamaño. Sin ellos el juego funciona igual, con un escenario simple. Para descargarlos (necesita Python 3 y conexión a internet):
+El terreno, las rocas, las cajas y el cielo vienen de [Poly Haven](https://polyhaven.com) (CC0) y **vienen incluidos** en `assets/realistic/` (~52 MB). Si quieres volver a descargarlos o agregar otros (necesita Python 3 y conexión a internet):
 
 ```bash
 python3 tools/fetch_polyhaven.py assets/realistic
@@ -182,7 +182,7 @@ El formato completo está documentado en [`docs/misiones.md`](docs/misiones.md).
 └── tools/                   Scripts de generación de assets (Blender y Python)
 ```
 
-Se ignoran en git: `.godot/`, `assets/realistic/` (se descarga) y `assets/external/` (material de trabajo).
+Se ignoran en git: `.godot/` y `assets/external/` (material de trabajo de IA), salvo las imágenes de referencia en `assets/external/ref/`. Godot no importa `assets/external/` (tiene un `.gdignore`).
 
 ## Herramientas y flujo de assets
 

@@ -1,3 +1,5 @@
 .godot/
-assets/realistic/
-assets/external/
+# Material de trabajo de IA: se versionan solo las imágenes de referencia (los modelos crudos pesan mucho)
+assets/external/*
+!assets/external/ref/
+!assets/external/.gdignore
