@@ -8,6 +8,10 @@ que ya trae), le suma las animaciones nuevas y lo vuelve a exportar. Es idempote
 tiene alguna de las nuevas, se reemplaza.
 
 Animaciones nuevas (30 fps):
+    idle         postura de combate de pie (reemplaza la del rig)
+    run          carrera con fase de vuelo, ciclo de 16 fotogramas (reemplaza la del rig)
+    shoot        disparo desde la postura de combate (reemplaza la del rig)
+    slide        barrida hacia la cobertura; termina agachado
     hit          sacudida al recibir un disparo (de pie)
     crouch_hit   igual, pero agachado en cobertura
     crouch       agachado tras la cobertura (bucle)
@@ -30,13 +34,15 @@ ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 SRC, OUT_GLB = ARGS[0], ARGS[1]
 PREVIEW_DIR = ARGS[2] if len(ARGS) > 2 else None
 
-# Pose base de los brazos (igual que rig_ai_soldier.py): llevan el arma delante del pecho.
-BASE_FWD = {"arm_up.L": 52, "arm_up.R": 58, "arm_lo.L": 62, "arm_lo.R": 70}
-BASE_ADD = {"arm_up.L": 30, "arm_up.R": 30, "arm_lo.L": 22, "arm_lo.R": 18}
+# Pose base de los brazos (llevan el arma delante del pecho). rig_ai_soldier.py la resuelve por
+# soldado para que las manos lleguen al arma, así que se lee del GLB (fotograma 1 de "idle") en vez
+# de usar valores fijos: {hueso: (x, z) en radianes, Euler XYZ local}.
+ARM_BONES = ("arm_up.L", "arm_lo.L", "arm_up.R", "arm_lo.R")
+BASE_EULER = {}
 BONES = ["root", "hips", "spine", "head", "gun", "arm_up.L", "arm_lo.L", "arm_up.R", "arm_lo.R",
          "leg_up.L", "leg_lo.L", "leg_up.R", "leg_lo.R"]
-NEW_ACTIONS = ["hit", "crouch_hit", "crouch", "cover_shoot", "throw", "watch", "idle_hurt",
-               "die_fwd", "die_side"]
+NEW_ACTIONS = ["idle", "run", "shoot", "slide", "hit", "crouch_hit", "crouch", "cover_shoot", "throw", "watch",
+               "idle_hurt", "die_fwd", "die_side"]
 
 
 def load():
@@ -49,10 +55,26 @@ def load():
     rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     for a in bpy.data.actions:
         a.use_fake_user = True
+    read_base_pose(rig)
     for name in NEW_ACTIONS:  # idempotente
         if name in bpy.data.actions:
             bpy.data.actions.remove(bpy.data.actions[name])
     return rig
+
+
+def read_base_pose(rig):
+    """Lee la pose base de los brazos del fotograma 1 de "idle" (sin respiración, k = 0)."""
+    if rig.animation_data is None or "idle" not in bpy.data.actions:
+        raise SystemExit("el GLB no trae la animación idle de rig_ai_soldier.py")
+    rig.animation_data.action = bpy.data.actions["idle"]
+    bpy.context.scene.frame_set(1)
+    for name in ARM_BONES:
+        pb = rig.pose.bones[name]
+        q = pb.rotation_quaternion if pb.rotation_mode == "QUATERNION" else pb.rotation_euler.to_quaternion()
+        e = q.to_euler("XYZ")
+        BASE_EULER[name] = (e.x, e.z)
+    print("pose base de brazos (grados):",
+          {n: tuple(round(math.degrees(v), 1) for v in xz) for n, xz in BASE_EULER.items()})
 
 
 def calibrate(rig, bone):
@@ -95,13 +117,11 @@ def build(rig):
         rig.animation_data.action = act
         return act
 
-    def rot(bone, frame, deg, twist=0.0, roll=0.0, absolute=False):
-        """deg = adelante (+) / atrás (-) respecto del reposo; absolute=True ignora la pose base."""
-        base = 0.0 if absolute else BASE_FWD.get(bone, 0)
-        add = BASE_ADD.get(bone, 0)
+    def rot(bone, frame, deg, twist=0.0, roll=0.0):
+        """deg = adelante (+) / atrás (-) respecto de la pose base (brazos sosteniendo el arma)."""
+        bx, bz = BASE_EULER.get(bone, (0.0, 0.0))
         pb = rig.pose.bones[bone]
-        e = Euler(((math.radians(deg + base)) * sg[bone][0], math.radians(twist),
-                   math.radians(roll) + math.radians(add) * sg[bone][1]), "XYZ")
+        e = Euler((bx + math.radians(deg) * sg[bone][0], math.radians(twist), bz + math.radians(roll)), "XYZ")
         pb.rotation_quaternion = e.to_quaternion()
         pb.keyframe_insert("rotation_quaternion", frame=frame)
 
@@ -133,6 +153,56 @@ def build(rig):
     PEEK = {"leg_up.L": 44, "leg_up.R": 48, "leg_lo.L": -78, "leg_lo.R": -84, "spine": 9, "head": -9}
     PEEK_DROP = 0.12
 
+    # ---- idle: postura de combate (bucle) ----
+    # Pie izquierdo adelantado y rodillas flexionadas; los ángulos de las piernas están calculados
+    # para que ambos pies sigan en el suelo con la cadera STANCE_DROP más abajo. El torso se inclina
+    # hacia delante y el arma (que cuelga de la columna) queda baja, en "listo para disparar".
+    STANCE_DROP = 0.045
+    LEG_SPREAD = 7.0  # grados de apertura lateral de cada pierna
+
+    def stance(k=0.0, lean=12.0):
+        return {"leg_up.L": (32, 0, -LEG_SPREAD), "leg_lo.L": -45, "leg_up.R": (-8, 0, LEG_SPREAD),
+                "leg_lo.R": -22, "spine": (lean + 1.5 * k, -8, 0), "head": (-(lean - 2) - 1.0 * k, -4, 0),
+                "arm_up.L": 1.5 * k, "arm_up.R": 1.5 * k}
+
+    new_action("idle")
+    for f, k in ((1, 0.0), (30, 1.0), (60, 0.0)):
+        key(f, stance(k), drop=STANCE_DROP + 0.004 * k)
+
+    # ---- run: carrera (bucle de 16 fotogramas = 0,53 s, dos zancadas) ----
+    # Con el juego a 0,2 s por casilla (1 m), cada zancada cubre ~1,3 m: los pies acompañan al suelo.
+    # th = fase de la pierna izquierda; la derecha va media vuelta detrás.
+    def leg(th):
+        thigh = 6 + 42 * math.sin(th)
+        # La rodilla se dobla mucho mientras la pierna pasa hacia delante (balanceo) y poco al apoyar.
+        swing = max(0.0, math.cos(th))
+        knee = -18 - 95 * swing ** 1.4
+        return thigh, knee
+
+    new_action("run")
+    for j in range(9):
+        th = 2 * math.pi * j / 8
+        tl, kl = leg(th)
+        tr, kr = leg(th + math.pi)
+        bounce = math.cos(2 * th - math.pi)  # 1 = apoyo (más bajo), -1 = vuelo (más alto)
+        key(1 + 2 * j, {"leg_up.L": tl, "leg_lo.L": kl, "leg_up.R": tr, "leg_lo.R": kr,
+                        "hips": (0, -7 * math.sin(th), 0),
+                        "spine": (17 + 2 * bounce, 9 * math.sin(th), 0),
+                        "head": (-13 - 2 * bounce, -2 * math.sin(th), 0),
+                        "arm_up.L": 2.5 * bounce, "arm_up.R": 2.5 * bounce},
+            drop=0.055 + 0.03 * bounce)
+
+    # ---- shoot: desde la postura de combate, alza el arma, retrocede y vuelve ----
+    # Mismos fotogramas que el original (el fogonazo sale a los 0,08 s).
+    new_action("shoot")
+    aim = stance(lean=4.0)
+    key(1, stance(), drop=STANCE_DROP)
+    key(3, dict(aim, gun=-14, spine=(-2, -8, 0), head=(5, -4, 0), **{"arm_up.L": -8, "arm_up.R": -8}),
+        drop=STANCE_DROP, back=0.02)
+    key(7, dict(aim, gun=-6, spine=(1, -8, 0), **{"arm_up.L": -4, "arm_up.R": -4}), drop=STANCE_DROP)
+    key(12, aim, drop=STANCE_DROP)
+    key(15, stance(), drop=STANCE_DROP)
+
     # ---- hit: sacudida de pie ----
     new_action("hit")
     key(1)
@@ -157,6 +227,18 @@ def build(rig):
     new_action("crouch")
     for f, k in ((1, 0.0), (30, 1.0), (60, 0.0)):
         key(f, crouch_pose(k), drop=CROUCH_DROP)
+
+    # ---- slide: barrida hacia la cobertura (termina en la pose de crouch) ----
+    # Pierna izquierda estirada adelante y la derecha doblada bajo el cuerpo con la rodilla casi en
+    # el suelo; torso echado atrás y la cabeza mirando al frente. Dura 16 fotogramas (0,53 s).
+    SLIDE = {"leg_up.L": 72, "leg_lo.L": -12, "leg_up.R": 12, "leg_lo.R": -118, "spine": -8, "head": 10,
+             "arm_up.L": 4, "arm_up.R": 4}
+    new_action("slide")
+    key(1, {"spine": 14, "head": -8, "leg_up.L": 28, "leg_lo.L": -24, "leg_up.R": -22, "leg_lo.R": -40},
+        drop=0.03)
+    key(4, SLIDE, drop=0.30)
+    key(11, dict(SLIDE, spine=-4, head=6), drop=0.32)
+    key(16, crouch_pose(), drop=CROUCH_DROP)
 
     # ---- cover_shoot: se asoma, dispara y se agacha ----
     new_action("cover_shoot")
@@ -251,7 +333,7 @@ def render_previews(rig):
     bpy.ops.mesh.primitive_plane_add(size=6.0, location=(0, 0, 0))  # suelo de referencia
     sc.collection.objects.link(cam)
     sc.camera = cam
-    shots = [("crouch", 15), ("cover_shoot", 9), ("hit", 3), ("crouch_hit", 3), ("throw", 7), ("throw", 11),
+    shots = [("idle", 1), ("run", 1), ("run", 5), ("shoot", 3), ("slide", 4), ("slide", 11), ("crouch", 15), ("cover_shoot", 9), ("hit", 3), ("crouch_hit", 3), ("throw", 7), ("throw", 11),
              ("watch", 23), ("idle_hurt", 18), ("die_fwd", 8), ("die_fwd", 16), ("die_fwd", 26), ("die_fwd", 36),
              ("die_side", 14), ("die_side", 30)]
     for action, frame in shots:

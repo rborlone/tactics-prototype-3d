@@ -146,7 +146,13 @@ const SCENARIOS := {
 const FLOOR_VARIANTS := 4  # texturas del suelo: assets/textures/floor_0.png ... floor_3.png
 const LOOPING_ANIMS: Array[String] = ["idle", "run", "crouch", "watch", "idle_hurt"]
 ## Animaciones que no se interrumpen al refrescar la postura (al terminar, vuelve a la postura de reposo).
-const ACTION_ANIMS: Array[String] = ["run", "hit", "crouch_hit", "shoot", "cover_shoot", "throw"]
+const ACTION_ANIMS: Array[String] = ["run", "slide", "hit", "crouch_hit", "shoot", "cover_shoot", "throw"]
+const SLIDE_TIME := 0.45  # duración del último tramo cuando el soldado se barre hacia una cobertura
+const RUN_STEP_TIME := 0.2  # segundos por casilla corriendo (acompasado con el ciclo de "run": 0,53 s, ~2,7 m)
+const TURN_TIME := 0.12     # giro hacia la siguiente casilla
+# Polvo que levantan los pies según el suelo del escenario (sin entrada = suelo duro, no levanta).
+const GROUND_DUST := {"Desierto": Color(0.70, 0.55, 0.40, 0.42), "Noche": Color(0.30, 0.31, 0.38, 0.38),
+	"Cantera": Color(0.60, 0.57, 0.52, 0.36)}
 ## Efectos del disparo por arma: largo y grosor del trazador (m), velocidad (m/s), perdigones y color.
 const WEAPON_FX := {
 	"Lancer": {"len": 0.45, "r": 0.016, "speed": 85.0, "pellets": 1, "color": Color(1.0, 0.82, 0.35)},
@@ -1013,10 +1019,15 @@ func _play(u: Unit, anim_name: String, blend: float = 0.12) -> void:
 
 ## Dirección (en casillas) de la cobertura contigua más alta, o (0, 0) si no hay.
 func _cover_dir(u: Unit) -> Vector2i:
+	return _cover_dir_at(u.pos)
+
+
+## Igual que _cover_dir, pero para cualquier casilla.
+func _cover_dir_at(pos: Vector2i) -> Vector2i:
 	var best := Vector2i.ZERO
 	var best_lv := 0
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		var lv: int = cover.get(u.pos + d, 0)
+		var lv: int = cover.get(pos + d, 0)
 		if lv > best_lv:
 			best_lv = lv
 			best = d
@@ -2673,11 +2684,34 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 	var path := find_path(u, dest)
 	u.ap -= 1
 	_log("%s se mueve." % u.uname, u.team)
-	_play(u, "run")
-	for p in path:
-		_face(u, p)
+	# Si llega corriendo a una casilla con cobertura contigua, el último tramo es una barrida.
+	var slide := path.size() >= 2 and _cover_dir_at(dest) != Vector2i.ZERO \
+			and u.anim != null and u.anim.has_animation("slide")
+	_play(u, "run", 0.15)
+	var run_dust := _ground_dust(u, 20, 1.0) if GROUND_DUST.has(current_scenario) else null
+	for i in path.size():
+		var p: Vector2i = path[i]
+		var first := i == 0
+		var last := i == path.size() - 1
+		_turn_to(u, p)
 		var tw := create_tween()
-		tw.tween_property(u.node, "position", _tile_to_world(p), 0.15)
+		if slide and last:
+			if run_dust != null:
+				run_dust.emitting = false
+			_play(u, "slide", 0.06)
+			_slide_dust(u)
+			tw.tween_property(u.node, "position", _tile_to_world(p), SLIDE_TIME) \
+					.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		else:
+			# Arranca acelerando y frena al llegar; entre medio, a velocidad constante.
+			var step := tw.tween_property(u.node, "position", _tile_to_world(p),
+					RUN_STEP_TIME * (1.3 if first or last else 1.0))
+			if first and last:
+				step.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			elif first:
+				step.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+			elif last:
+				step.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 		await tw.finished
 		u.pos = p
 		# Vigilancia: quien esté en guardia dispara al rival que se mueve a su vista
@@ -2691,10 +2725,80 @@ func do_move(u: Unit, dest: Vector2i) -> void:
 				await _shot(w, u, -10, 0)
 				_check_end()
 		if not units.has(u):
+			_stop_dust(run_dust)
 			return
+	_stop_dust(run_dust)
 	_face_cover(u)
 	_settle(u, 0.2, true)
 	refresh()
+
+
+## Gira al soldado hacia la casilla `p` con suavidad (sin esperar a que termine).
+func _turn_to(u: Unit, p: Vector2i, time: float = TURN_TIME) -> void:
+	var d := _tile_to_world(p) - u.node.position
+	if Vector2(d.x, d.z).length() < 0.01:
+		return
+	var yaw := atan2(-d.x, -d.z)  # el frente del modelo es -Z
+	var tw := create_tween()
+	tw.tween_property(u.node, "rotation:y", u.node.rotation.y + angle_difference(u.node.rotation.y, yaw), time)
+
+
+## Emisor de polvo en los pies del soldado; las nubes quedan donde se levantan.
+## Se detiene con _stop_dust.
+func _ground_dust(u: Unit, amount: int, lifetime: float, color: Color = Color(0, 0, 0, 0)) -> CPUParticles3D:
+	if color.a == 0.0:
+		color = GROUND_DUST.get(current_scenario, Color(0.55, 0.55, 0.55, 0.30))
+	var dust := CPUParticles3D.new()
+	var dm := SphereMesh.new()
+	dm.radius = 0.12
+	dm.height = 0.24
+	dm.radial_segments = 6
+	dm.rings = 3
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(color.r, color.g, color.b, color.a * 0.6)
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.material = dmat
+	dust.mesh = dm
+	dust.amount = amount
+	dust.lifetime = lifetime
+	dust.local_coords = false
+	dust.direction = Vector3.UP
+	dust.spread = 70.0
+	dust.initial_velocity_min = 0.25
+	dust.initial_velocity_max = 0.8
+	dust.gravity = Vector3(0, 0.15, 0)
+	dust.damping_min = 1.0
+	dust.damping_max = 2.0
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	dust.emission_sphere_radius = 0.15
+	dust.scale_amount_min = 0.6
+	dust.scale_amount_max = 1.8
+	var curve := Curve.new()  # crece y se desvanece en tamaño
+	curve.add_point(Vector2(0.0, 0.4))
+	curve.add_point(Vector2(0.35, 1.0))
+	curve.add_point(Vector2(1.0, 0.0))
+	dust.scale_amount_curve = curve
+	dust.position = Vector3(0, 0.06, 0)
+	u.node.add_child(dust)
+	dust.emitting = true
+	return dust
+
+
+## Deja de emitir y borra el emisor cuando se desvanecen las últimas nubes.
+func _stop_dust(dust: CPUParticles3D) -> void:
+	if dust == null or not is_instance_valid(dust):
+		return
+	dust.emitting = false
+	get_tree().create_timer(dust.lifetime + 0.2, false).timeout.connect(func() -> void:
+		if is_instance_valid(dust):
+			dust.queue_free())
+
+
+## Polvo de la barrida: más denso que el de la carrera (en suelo duro, una nube gris tenue).
+func _slide_dust(u: Unit) -> void:
+	var dust := _ground_dust(u, 30, 0.9)
+	get_tree().create_timer(SLIDE_TIME * 0.8, false).timeout.connect(func() -> void: _stop_dust(dust))
 
 
 func _float_text(pos: Vector3, text: String, color: Color) -> void:

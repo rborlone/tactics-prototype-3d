@@ -97,6 +97,10 @@ Es idempotente (se puede repetir sobre un GLB que ya las tenga) y usa 30 fps, ig
 
 | Animación | Cuándo la usa el juego |
 |---|---|
+| `idle` (bucle) | Reposo de pie en postura de combate: pie izquierdo adelantado, rodillas flexionadas, torso inclinado y arma baja (reemplaza el `idle` erguido del rig) |
+| `run` (bucle) | Carrera: ciclo de 0,53 s (dos zancadas) con fase de vuelo, rodilla alta y giro de hombros; acompasado con 0,2 s por casilla (`RUN_STEP_TIME`) |
+| `shoot` | Disparo de pie: alza el arma desde la postura de combate, retrocede y vuelve (fogonazo a los 0,08 s) |
+| `slide` | Barrida al llegar corriendo (2+ casillas) a una casilla con cobertura contigua: último tramo en 0,45 s con polvo; termina agachado |
 | `crouch` (bucle) | Soldado con cobertura contigua; se gira hacia ella |
 | `cover_shoot` | Dispara desde la cobertura: se asoma, el fogonazo sale a los 0,27 s y se agacha |
 | `hit` / `crouch_hit` | Recibe un impacto (de pie / agachado), con destello rojo y empujón |
@@ -104,6 +108,9 @@ Es idempotente (se puede repetir sobre un GLB que ya las tenga) y usa 30 fps, ig
 | `watch` (bucle) | En Vigilancia, si no está en cobertura |
 | `idle_hurt` (bucle) | Con un tercio de la vida o menos |
 | `die` / `die_fwd` / `die_side` | Muerte según el ángulo del golpe: de frente, por la espalda, de costado |
+
+La pose base de los brazos (las manos sobre el arma) la resuelve `rig_ai_soldier.py` por soldado; el script la
+lee del fotograma 1 de `idle` del GLB, así que todas las animaciones nuevas mantienen las manos en el arma.
 
 Prioridad de postura en reposo: cobertura > Vigilancia > herido > de pie (`_stance` en `main.gd`).
 
