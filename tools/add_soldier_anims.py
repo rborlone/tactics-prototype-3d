@@ -158,12 +158,16 @@ def build(rig):
     # para que ambos pies sigan en el suelo con la cadera STANCE_DROP más abajo. El torso se inclina
     # hacia delante y el arma (que cuelga de la columna) queda baja, en "listo para disparar".
     STANCE_DROP = 0.045
+    # Tirador diestro: el torso gira para adelantar el hombro izquierdo (la mano de apoyo llega al
+    # guardamanos) y el arma se gira al revés para seguir apuntando al frente.
+    TWIST = float(os.environ.get("TORSO_GIRO", 16))
+    GUN_YAW = -TWIST  # medido: con el giro opuesto el cañón queda derecho al frente
     LEG_SPREAD = 7.0  # grados de apertura lateral de cada pierna
 
     def stance(k=0.0, lean=12.0):
         return {"leg_up.L": (32, 0, -LEG_SPREAD), "leg_lo.L": -45, "leg_up.R": (-8, 0, LEG_SPREAD),
-                "leg_lo.R": -22, "spine": (lean + 1.5 * k, -8, 0), "head": (-(lean - 2) - 1.0 * k, -4, 0),
-                "arm_up.L": 1.5 * k, "arm_up.R": 1.5 * k}
+                "leg_lo.R": -22, "spine": (lean + 1.5 * k, TWIST, 0), "head": (-(lean - 2) - 1.0 * k, -TWIST * 0.6, 0),
+                "gun": (0, 0, GUN_YAW), "arm_up.L": 1.5 * k, "arm_up.R": 1.5 * k}
 
     new_action("idle")
     for f, k in ((1, 0.0), (30, 1.0), (60, 0.0)):
@@ -187,7 +191,8 @@ def build(rig):
         bounce = math.cos(2 * th - math.pi)  # 1 = apoyo (más bajo), -1 = vuelo (más alto)
         key(1 + 2 * j, {"leg_up.L": tl, "leg_lo.L": kl, "leg_up.R": tr, "leg_lo.R": kr,
                         "hips": (0, -7 * math.sin(th), 0),
-                        "spine": (17 + 2 * bounce, 9 * math.sin(th), 0),
+                        "spine": (17 + 2 * bounce, TWIST * 0.6 + 9 * math.sin(th), 0),
+                        "gun": (0, 0, GUN_YAW * 0.6 - 9 * math.sin(th)),
                         "head": (-13 - 2 * bounce, -2 * math.sin(th), 0),
                         "arm_up.L": 2.5 * bounce, "arm_up.R": 2.5 * bounce},
             drop=0.055 + 0.03 * bounce)
@@ -197,9 +202,11 @@ def build(rig):
     new_action("shoot")
     aim = stance(lean=4.0)
     key(1, stance(), drop=STANCE_DROP)
-    key(3, dict(aim, gun=-14, spine=(-2, -8, 0), head=(5, -4, 0), **{"arm_up.L": -8, "arm_up.R": -8}),
+    key(3, dict(aim, gun=(-14, 0, GUN_YAW), spine=(-2, TWIST, 0), head=(5, -TWIST * 0.6, 0),
+                **{"arm_up.L": -8, "arm_up.R": -8}),
         drop=STANCE_DROP, back=0.02)
-    key(7, dict(aim, gun=-6, spine=(1, -8, 0), **{"arm_up.L": -4, "arm_up.R": -4}), drop=STANCE_DROP)
+    key(7, dict(aim, gun=(-6, 0, GUN_YAW), spine=(1, TWIST, 0), **{"arm_up.L": -4, "arm_up.R": -4}),
+        drop=STANCE_DROP)
     key(12, aim, drop=STANCE_DROP)
     key(15, stance(), drop=STANCE_DROP)
 

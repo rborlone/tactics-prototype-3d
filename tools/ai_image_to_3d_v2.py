@@ -3,7 +3,13 @@ from gradio_client import Client, handle_file
 src, out = sys.argv[1], sys.argv[2]
 res_label = sys.argv[3] if len(sys.argv) > 3 else "512"
 t0 = time.time()
-c = Client("microsoft/TRELLIS.2", verbose=False, httpx_kwargs={"timeout": 600})
+try:  # con sesión de Hugging Face (hf auth login) se usa la cuota de la cuenta, no la anónima
+    from huggingface_hub import get_token
+    token = get_token()
+except ImportError:
+    token = None
+print("token:", "sí" if token else "no (cuota anónima)", flush=True)
+c = Client("microsoft/TRELLIS.2", token=token, verbose=False, httpx_kwargs={"timeout": 600})
 print("conectado (%.0fs)" % (time.time() - t0), flush=True)
 c.predict(api_name="/start_session")
 pre = c.predict(input=handle_file(src), api_name="/preprocess_image")

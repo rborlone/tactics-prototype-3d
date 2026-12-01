@@ -15,6 +15,7 @@ GRIP_Z_FRAC de la altura) y un Empty "Muzzle" en la boca del cañón (láser, fo
 Avisa si la forma no coincide con la orientación esperada (el extremo del cañón debe ser el más fino).
 """
 import math
+import os
 import sys
 
 import bpy
@@ -26,6 +27,80 @@ LENGTH = float(ARGS[2])
 GRIP_FRAC = float(ARGS[3])
 PREVIEW_DIR = ARGS[4] if len(ARGS) > 4 and ARGS[4] != "-" else None
 GRIP_Z_FRAC = 0.40  # altura del agarre sobre la base del arma (la empuñadura cuelga por debajo)
+
+
+MAX_TRIS = int(os.environ.get("ARMA_TRIS", 12000))  # en el juego el arma se ve chica: no se nota
+SMOOTH_ANGLE = float(os.environ.get("ARMA_SUAVIZADO", 60))  # grados; 180 = todo suave
+MAX_TEXTURE = 1024
+
+
+def lighten(obj):
+    """TRELLIS.2 entrega ~200.000 triángulos y texturas de 2048, horneadas para esa malla. Reducir la malla
+    a secas estira la textura (manchas), así que se reduce una copia, se le despliega un UV nuevo y se
+    hornea en ella el color de la original (Cycles, "selected to active"). Devuelve el objeto liviano."""
+    tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    if tris <= MAX_TRIS:
+        return obj
+    high = obj
+    low = high.copy()
+    low.data = high.data.copy()
+    bpy.context.scene.collection.objects.link(low)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = low
+    low.select_set(True)
+    mod = low.modifiers.new("Reducir", "DECIMATE")
+    mod.ratio = MAX_TRIS / tris
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    if low.data.has_custom_normals:
+        bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(SMOOTH_ANGLE))
+    # UV nuevo para la malla liviana
+    while low.data.uv_layers:
+        low.data.uv_layers.remove(low.data.uv_layers[0])
+    low.data.uv_layers.new(name="UV")
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.01)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    # Material nuevo con la imagen donde se hornea el color
+    img = bpy.data.images.new("Horneado", MAX_TEXTURE, MAX_TEXTURE)
+    mat = bpy.data.materials.new("ArmaIA")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Metallic"].default_value = 0.35
+    bsdf.inputs["Roughness"].default_value = 0.55
+    low.data.materials.clear()
+    low.data.materials.append(mat)
+    nt.nodes.active = tex
+    # Horneado del color de la malla original sobre la liviana
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 1
+    sc.render.bake.use_selected_to_active = True
+    sc.render.bake.use_pass_direct = False
+    sc.render.bake.use_pass_indirect = False
+    sc.render.bake.use_pass_color = True
+    size = max(high.dimensions)
+    sc.render.bake.cage_extrusion = size * 0.03
+    sc.render.bake.max_ray_distance = 0.0  # sin límite: un rayo que no llega deja negro (manchas)
+    sc.render.bake.margin = 4
+    bpy.ops.object.select_all(action="DESELECT")
+    high.select_set(True)
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    bpy.ops.object.bake(type="DIFFUSE")
+    img.pack()
+    bpy.data.objects.remove(high, do_unlink=True)
+    for im in [i for i in bpy.data.images if i != img]:
+        bpy.data.images.remove(im)
+    print("LIGERO: %d -> %d triángulos; color horneado en %dx%d" % (
+        tris, sum(len(p.vertices) - 2 for p in low.data.polygons), MAX_TEXTURE, MAX_TEXTURE))
+    return low
 
 
 def main():
@@ -47,6 +122,8 @@ def main():
     me = obj.data
     me.transform(obj.matrix_world)
     obj.matrix_world = Matrix.Identity(4)
+    obj = lighten(obj)
+    me = obj.data
     # Orientación automática: el cañón va por el eje horizontal más largo y su extremo es el más fino.
     co = [v.co.copy() for v in me.vertices]
     ext_x = max(c.x for c in co) - min(c.x for c in co)

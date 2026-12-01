@@ -14,7 +14,7 @@ for spec in "lancer 0.86 0.22" "escopeta 0.57 0.30" "longshot 1.16 0.27" "hammer
   if [ -f "$RAW/$1.glb" ]; then
     echo "== $1"
     blender --background --python tools/prep_ai_weapon.py -- "$RAW/$1.glb" "assets/models/ai_weapon_$1.glb" "$2" "$3" 2>&1 \
-      | grep -E "ORIENTACI|AVISO|DIMENSIONES|OK GLB"
+      | grep -E "ORIENTACI|LIGERO|AVISO|DIMENSIONES|OK GLB"
   else
     echo "-- $1: falta $RAW/$1.glb (se queda el modelo low-poly)"
   fi

@@ -194,6 +194,7 @@ class Unit:
 	var model: Node3D  # modelo 3D importado (null si se usan las formas de respaldo)
 	var anim: AnimationPlayer
 	var muzzle_node: Node3D
+	var arm_ik: SkeletonModifier3D  # brazos al arma (arm_ik.gd); se apaga al lanzar o morir
 
 	func _init(n: String, c: String, t: int, p: Vector2i, h: int, a: int, d: int, r: int) -> void:
 		uname = n
@@ -1024,6 +1025,7 @@ func _rebuild_cover_meshes() -> void:
 func _play(u: Unit, anim_name: String, blend: float = 0.12) -> void:
 	if u.anim == null or not is_instance_valid(u.anim) or not u.anim.has_animation(anim_name):
 		return
+	_arm_ik_to(u, 0.0 if anim_name == "throw" else 1.0, 0.1)
 	u.anim.play(anim_name, blend)
 
 
@@ -1067,6 +1069,7 @@ func _settle(u: Unit, blend: float = 0.3, force: bool = false) -> void:
 		want = "idle"
 	if cur == want and u.anim.is_playing():
 		return
+	_arm_ik_to(u, 1.0, 0.2)
 	u.anim.play(want, blend)
 
 
@@ -1372,6 +1375,7 @@ func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
 		if wpn != null:
 			mount.add_child(wpn)
 			u.muzzle_node = wpn.find_child("Muzzle", true, false) as Node3D
+			_setup_arm_ik(u, model, mount, wpn)
 		else:
 			mount.add_child(_box(Vector3(0.07, 0.5, 0.1), Vector3(0, 0.25, 0), Color(0.12, 0.12, 0.14)))
 	var ap := _find_node_of_type(model, "AnimationPlayer") as AnimationPlayer
@@ -1386,6 +1390,68 @@ func _attach_model(u: Unit, n: Node3D, model: Node3D) -> void:
 	if ap.has_animation(start):
 		ap.play(start)
 		ap.seek(randf() * ap.current_animation_length, true)  # que no respiren todos a la vez
+
+
+## Dónde va la mano de apoyo (izquierda) en cada arma: metros hacia la boca desde la empuñadura, y
+## cuánto más abajo (toma el guardamanos por debajo). La pistola se toma con las dos manos juntas.
+const SUPPORT_GRIP := {"Lancer": [0.26, 0.035], "Escopeta": [0.21, 0.045], "Longshot": [0.27, 0.035],
+	"Hammerburst": [0.24, 0.035], "Pistola": [0.035, 0.03]}
+## El arma se lleva del lado derecho del pecho, no al centro (espacio del esqueleto: -X es la derecha
+## del soldado, +Y arriba, -Z adelante).
+const WEAPON_CARRY := Vector3(-0.02, 0.07, 0.07)
+## Hacia dónde apuntan los codos (espacio del esqueleto): abajo y afuera.
+const ELBOW_POLE := {"R": Vector3(-0.62, 0.62, 0.20), "L": Vector3(0.60, 0.62, -0.05)}
+## Centro de cada mano de la malla con el modelo en reposo (espacio del esqueleto). Las manos no están
+## sobre la línea del antebrazo; lo mide tools/hand_rest.py (igual en todos los soldados de IA).
+const HAND_REST := {"R": Vector3(-0.2909, 0.6348, -0.1532), "L": Vector3(0.2869, 0.6371, -0.1591)}
+
+
+## Coloca el arma del lado derecho y hace que las dos manos la tomen (cinemática inversa de dos
+## huesos por brazo que lleva la mano real de la malla a su punto, ver arm_ik.gd).
+func _setup_arm_ik(u: Unit, model: Node3D, mount: Node3D, wpn: Node3D) -> void:
+	var sk := _find_node_of_type(model, "Skeleton3D") as Skeleton3D
+	if sk == null or sk.find_bone("arm_up.R") < 0 or sk.find_bone("gun") < 0:
+		return
+	# Arma al lado derecho del pecho (desplazamiento expresado en el espacio del hueso del arma).
+	var gun_rest := sk.get_bone_global_rest(sk.find_bone("gun"))
+	mount.position += gun_rest.basis.inverse() * WEAPON_CARRY
+	# Puntos donde van las manos, pegados al arma (se mueven con ella en cada animación).
+	var sup: Array = SUPPORT_GRIP.get(u.weapon, [0.28, 0.035])
+	var hand_r := Node3D.new()
+	hand_r.name = "ManoDerecha"
+	hand_r.position = Vector3(0, -0.035, 0.0)
+	wpn.add_child(hand_r)
+	var hand_l := Node3D.new()
+	hand_l.name = "ManoIzquierda"
+	hand_l.position = Vector3(0.0 if u.weapon != "Pistola" else 0.015, -float(sup[1]), -float(sup[0]))
+	wpn.add_child(hand_l)
+	# Polos de los codos, atados al torso para que acompañen su inclinación.
+	var spine_att := BoneAttachment3D.new()
+	spine_att.bone_name = "spine"
+	sk.add_child(spine_att)
+	var spine_rest := sk.get_bone_global_rest(sk.find_bone("spine"))
+	var poles := {}
+	for side in ["R", "L"]:
+		var pole := Node3D.new()
+		pole.name = "Codo" + side
+		pole.position = spine_rest.affine_inverse() * (ELBOW_POLE[side] as Vector3)
+		spine_att.add_child(pole)
+		poles[side] = pole
+	var ik: SkeletonModifier3D = preload("res://arm_ik.gd").new()
+	ik.name = "BrazosAlArma"
+	sk.add_child(ik)
+	var targets := {"R": hand_r, "L": hand_l}
+	for side in ["R", "L"]:
+		ik.add_arm(sk, "arm_up." + side, "arm_lo." + side, HAND_REST[side], targets[side], poles[side])
+	u.arm_ik = ik
+
+
+## Suelta (0) o vuelve a tomar (1) el arma con las dos manos, con un fundido corto.
+func _arm_ik_to(u: Unit, value: float, time: float = 0.15) -> void:
+	if u.arm_ik == null or not is_instance_valid(u.arm_ik):
+		return
+	var tw := create_tween()
+	tw.tween_property(u.arm_ik, "influence", value, time)
 
 
 ## Formas simples usadas cuando no hay modelo 3D.
@@ -3440,6 +3506,7 @@ func _kill(u: Unit, from: Vector3 = Vector3.INF) -> void:
 		# Cae con la animación, se queda un momento en el suelo y se hunde sin bloquear el juego.
 		u.label.visible = false
 		var death := _death_anim(u, from)
+		_arm_ik_to(u, 0.0, 0.08)
 		u.anim.play(death, 0.05)
 		var at := u.node.global_position + Vector3(0, 1.0, 0)
 		audio.play_at("hit_body", at, 0.0)
@@ -4453,13 +4520,30 @@ func _wheel_slices() -> Array[Dictionary]:
 		return out
 	var sk: Dictionary = SKILLS[u.skill]
 	var has_target := false
+	var in_range_no_los := false
+	var nearest := 9999
 	for x in units:
-		if x.team == 1 and can_shoot(u, x):
+		if x.team != 1:
+			continue
+		var dist := manhattan(u.pos, x.pos)
+		nearest = mini(nearest, dist)
+		if can_shoot(u, x):
 			has_target = true
-			break
+		elif dist <= u.rng:
+			in_range_no_los = true
+	# Por qué no se puede disparar: corto para la porción de la rueda, largo para la descripción.
+	var shoot_short := "Sin AP"
+	var shoot_why := "sin AP"
+	if u.ap >= 1 and not has_target:
+		if in_range_no_los:
+			shoot_short = "Sin visión"
+			shoot_why = "hay enemigos al alcance pero una cobertura alta tapa la línea de visión"
+		else:
+			shoot_short = "Fuera de alcance"
+			shoot_why = "alcance %d y el enemigo más cercano está a %d casillas; acércate" % [u.rng, nearest]
 	var cls_color: Color = CLS[u.cls]["color"]
 	out.append({"id": "shoot", "name": "Disparar", "sub": "1 AP", "color": Color(1.0, 0.35, 0.30), "icon": "shoot",
-		"enabled": u.ap >= 1 and has_target, "why": "sin AP" if u.ap < 1 else "ningún enemigo a tiro",
+		"enabled": u.ap >= 1 and has_target, "why": shoot_why, "short": shoot_short,
 		"desc": "Dispara a un enemigo a tiro. Al apuntar ves su cobertura y el % de acierto. Una baja devuelve 1 AP."})
 	var skill_sub := "%d AP" % int(sk["ap"])
 	if u.cd > 0:
@@ -4467,12 +4551,14 @@ func _wheel_slices() -> Array[Dictionary]:
 	out.append({"id": "skill", "name": sk["name"], "sub": skill_sub, "color": cls_color, "icon": u.skill,
 		"enabled": u.cd == 0 and u.ap >= int(sk["ap"]),
 		"why": ("en enfriamiento (%d turnos)" % u.cd) if u.cd > 0 else ("necesita %d AP" % int(sk["ap"])),
+		"short": ("Espera %d" % u.cd) if u.cd > 0 else ("Necesita %d AP" % int(sk["ap"])),
 		"desc": sk["desc"]})
 	out.append({"id": "watch", "name": "Vigilancia", "sub": "1 AP", "color": Color(0.30, 0.85, 1.0), "icon": "watch",
 		"enabled": u.ap >= 1 and not u.watch, "why": "ya está en vigilancia" if u.watch else "sin AP",
+		"short": "Activa" if u.watch else "Sin AP",
 		"desc": "Dispara (-10 de puntería) al primer enemigo que se mueva a la vista durante su turno."})
 	out.append({"id": "move", "name": "Mover", "sub": "1 AP", "color": Color(0.35, 0.60, 1.0), "icon": "move",
-		"enabled": u.ap >= 1, "why": "sin AP",
+		"enabled": u.ap >= 1, "why": "sin AP", "short": "Sin AP",
 		"desc": "Mueve al soldado hasta %d casillas. Cuesta 1 AP." % u.move_range})
 	return out
 
@@ -4616,7 +4702,10 @@ func _draw_wheel() -> void:
 		var nm: String = s["name"]
 		_draw_icon(s["icon"], mid_pt + Vector2(0, -20), 17.0, tint)
 		_wheel_text(font, nm, mid_pt + Vector2(0, 11), 15 if nm.length() > 10 else 16, tint)
-		_wheel_text(font, s["sub"], mid_pt + Vector2(0, 28), 12, tint.darkened(0.12))
+		# Deshabilitada: en vez del costo, el motivo (en ámbar, para que se lea que no es un error).
+		var sub: String = s["sub"] if enabled else str(s.get("short", s["sub"]))
+		_wheel_text(font, sub, mid_pt + Vector2(0, 28), 12,
+				tint.darkened(0.12) if enabled else Color(1.0, 0.75, 0.35, 0.95))
 	# Centro: nombre, puntos de acción y vida del soldado
 	var u := selected
 	wheel.draw_circle(c, WHEEL_R_IN - 6.0, Color(0.05, 0.06, 0.08, 0.93))

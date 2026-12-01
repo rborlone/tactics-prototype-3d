@@ -112,6 +112,15 @@ Es idempotente (se puede repetir sobre un GLB que ya las tenga) y usa 30 fps, ig
 La pose base de los brazos (las manos sobre el arma) la resuelve `rig_ai_soldier.py` por soldado; el script la
 lee del fotograma 1 de `idle` del GLB, así que todas las animaciones nuevas mantienen las manos en el arma.
 
+**Manos en el arma (en el juego):** `arm_ik.gd` es un IK de dos huesos por brazo que, después de cada animación,
+lleva la mano derecha a la empuñadura y la izquierda al guardamanos (`SUPPORT_GRIP` en `main.gd`, distinto por
+arma), con los codos hacia abajo y afuera. El efector es el **centro real de la mano de la malla**, no el extremo
+del hueso: en estos modelos la mano queda ~15 cm al costado del antebrazo, y con un IK normal (TwoBoneIK3D) el
+arma se veía flotando. `tools/hand_rest.py` mide ese centro (`HAND_REST` en `main.gd`). El IK se apaga al lanzar
+la granada y al morir. Las animaciones giran el torso para adelantar el hombro izquierdo (`TORSO_GIRO`, 16°) y
+el arma al revés, para que siga apuntando al frente. En Godot 4.3+ la pose con el IK aplicado solo se lee en la
+señal `skeleton_updated`.
+
 Prioridad de postura en reposo: cobertura > Vigilancia > herido > de pie (`_stance` en `main.gd`).
 
 ## Armas realistas con IA
@@ -128,6 +137,15 @@ Flujo por arma (la imagen de referencia va en `assets/external/ref/weapons/`, qu
 4. **Revisar a ojo**: TRELLIS puede alucinar un modelo "en cruz" (dos copias del arma giradas 90°). Se nota porque en
    la vista superior sale una cruz y el ancho ≈ el largo. No tiene arreglo limpio: regenerar con otra imagen o semilla.
 
-Estado: Lancer listo (`lancer_7`). Pendientes: `escopeta_8`, `longshot_7`, `hammerburst_7` y la pistola
-(`pistola_21`, `pistola_22`, `pistola_24`; `pistola_23` salió en cruz). Guardar los crudos en
-`assets/external/raw_weapons/<arma>.glb` y ejecutar `tools/prep_all_weapons.sh`.
+Estado (2026-12-01): Lancer (`lancer_7`) y Escopeta (`escopeta_8`) listos. Imágenes de referencia elegidas:
+`longshot_7` u `longshot_8`, `hammerburst_7`; falta la pistola (FLUX no alcanzó por la cuota). Los crudos van en
+`assets/external/raw_weapons/<arma>.glb` y se preparan con `tools/prep_all_weapons.sh`.
+
+### Notas del flujo
+
+- `tools/ai_image_to_3d_v2.py` usa TRELLIS.2 con la sesión de `hf auth login` (cuota de la cuenta, no la anónima).
+  TRELLIS.2 no entrega mallas de menos de 100.000 triángulos.
+- `tools/prep_ai_weapon.py` reduce la malla a `ARMA_TRIS` (12.000 por defecto) y hornea el color de la original
+  en una textura de 1024. De cerca, con luz de estudio, quedan algunas manchas; a tamaño de juego no se notan.
+- Cuota gratuita de ZeroGPU: unos 3,5 minutos de GPU al día. Una imagen de FLUX gasta unos 5-10 s y una
+  conversión de TRELLIS.2 unos 60-100 s, así que alcanza para **una arma 3D al día** más algunas imágenes.
